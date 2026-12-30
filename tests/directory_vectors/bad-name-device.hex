@@ -1,0 +1,4 @@
+# Prefix, FILE "nul.txt", a Windows device in lower case with an extension, 0, END.
+52 59 50 44 01
+02 0700 6e756c2e747874 0000000000000000
+00

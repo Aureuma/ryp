@@ -18,6 +18,8 @@ mod shamir;
 mod stream_crypto;
 mod stream_pipeline;
 pub mod terminal;
+#[allow(dead_code)]
+mod tree;
 pub mod ui;
 pub mod util;
 

@@ -1,0 +1,18 @@
+# Files and folders share one order, by the bytes of the names. Upper case comes first.
+52 59 50 44 01
+# ENTER "B", LEAVE
+01 0100 42 03
+# ENTER "a", LEAVE
+01 0100 61 03
+# FILE "a b" 0
+02 0300 612062 0000000000000000
+# ENTER "a-b", LEAVE
+01 0300 612d62 03
+# FILE "a.txt" 0
+02 0500 612e747874 0000000000000000
+# ENTER "ab", LEAVE
+01 0200 6162 03
+# FILE "b" 0
+02 0100 62 0000000000000000
+# END
+00
