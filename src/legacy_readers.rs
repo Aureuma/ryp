@@ -11,9 +11,9 @@ use crate::header_io::{read_header, write_header};
 use crate::proto::ryp::PayloadKind;
 use crate::stream_pipeline::convert_stream;
 
-const KEY: [u8; 32] = [7; 32];
+pub(crate) const KEY: [u8; 32] = [7; 32];
 
-fn vector(name: &str) -> Vec<u8> {
+pub(crate) fn vector(name: &str) -> Vec<u8> {
     let path = format!(
         "{}/tests/directory_vectors/{name}.hex",
         env!("CARGO_MANIFEST_DIR")
@@ -27,7 +27,7 @@ fn vector(name: &str) -> Vec<u8> {
     crate::util::try_parse_hex_string(&digits).unwrap()
 }
 
-fn seal(kind: PayloadKind, fast: bool, payload: &[u8]) -> Vec<u8> {
+pub(crate) fn seal(kind: PayloadKind, fast: bool, payload: &[u8]) -> Vec<u8> {
     let opts = EncryptOptions {
         credential: ComplexCredential {
             num_shares: 1,

@@ -13,6 +13,8 @@ mod header_io;
 mod io_streams;
 #[cfg(test)]
 mod legacy_readers;
+#[cfg(test)]
+mod malformed_trees;
 mod output;
 mod platform;
 mod progress;
