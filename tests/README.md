@@ -25,8 +25,8 @@ settled here:
 | Note | Outcome |
 |---|---|
 | README: "TODO: build badges" | `ci` workflow and its badge |
-| README: PGP "slow (TODO: numbers)" | published numbers in the README, next to measured ones for ryp |
-| README: "OpenSSL: too low-level; TODO", Keybase "TODO", archivers "TODO" | comparison in the README. Its benchmark table has published numbers for GnuPG, OpenSSL and age |
+| README: PGP "slow (TODO: numbers)" | `benches/tools.rs`, numbers in the README |
+| README: "OpenSSL: too low-level; TODO", Keybase "TODO", archivers "TODO" | comparison in the README. `benches/tools.rs` also measures GnuPG, OpenSSL and age. 7-Zip is not measured because it is an archiver, and Keybase because it needs an account |
 | `TODO.md`: "Unit Tests!" | unit tests in `src` |
 | `TODO.md`: "Add benchmarking" | `benches`, run by the `benchmark` workflow |
 | `TODO.md`: "Make BasicUI more testable" | tested through the terminal overrides in `util.rs` and `TestUI` |

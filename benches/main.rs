@@ -6,10 +6,12 @@
 //!   [--out FILE]` times one or two checkouts that have a release build. Two programs take turns.
 //! - `record --results FILE --history FILE [--override REASON]` adds a record.
 //! - `gate --results FILE [--override REASON] [--warn]` fails after a slowdown.
-//! - `readme --results FILE` puts both programs in the table of the README.
+//! - `tools [--readme]` compares ryp with other tools on this machine, see `tools.rs`.
+
+mod tools;
 
 use ryp_bench::enwik9;
-use ryp_bench::record::{Metric, Run};
+use ryp_bench::record::{Metric, Run, median};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -209,7 +211,15 @@ fn machine() -> String {
         let model = field("Model Name:");
         let cpu = sysctl("machdep.cpu.brand_string");
         let gib = sysctl("hw.memsize").parse::<u64>().unwrap() >> 30;
-        return format!("{model}, {cpu}, {cores} cores, {gib} GB memory");
+        let levels: u32 = sysctl("hw.nperflevels").parse().unwrap();
+        let kinds: Vec<String> = (0..levels)
+            .map(|level| {
+                let level = |key: &str| sysctl(&format!("hw.perflevel{level}.{key}"));
+                format!("{} {}", level("physicalcpu"), level("name"))
+            })
+            .collect();
+        let kinds = kinds.join(" and ");
+        return format!("{model}, {cpu}, {cores} cores ({kinds}), {gib} GB of memory");
     }
     let lscpu = stdout_of("lscpu", &[], here);
     let cpu = lscpu
@@ -287,10 +297,6 @@ fn measure(args: &Args) {
     let lock = fs::read_to_string(subject.join("Cargo.lock"))
         .unwrap()
         .replace("\r\n", "\n");
-    let baseline_version = programs.get(1).map_or(String::new(), |program| {
-        let about = stdout_of(program, &["-V"], dir);
-        about.lines().next().unwrap().replace("ryp ", "")
-    });
     let machine = machine();
     let run = Run {
         date: stdout_of("date", &["-u", "+%Y-%m-%d %H:%M"], dir),
@@ -308,7 +314,6 @@ fn measure(args: &Args) {
         url: args.get("--url").unwrap_or("local").into(),
         rounds: ROUNDS,
         baseline_ref: args.get("--baseline-ref").unwrap_or("none").into(),
-        baseline_version,
         metrics,
     };
     println!("{}", run.record("", ""));
@@ -330,11 +335,6 @@ fn record(args: &Args) {
     );
     let mut history = OpenOptions::new().append(true).open(path).unwrap();
     history.write_all(section.as_bytes()).unwrap();
-}
-
-fn readme(args: &Args) {
-    let updated = load(args).update_readme(&fs::read_to_string("README.md").unwrap());
-    fs::write("README.md", updated).unwrap();
 }
 
 fn gate(args: &Args) {
@@ -368,9 +368,9 @@ fn main() {
         Some("measure") => measure(&args),
         Some("record") => record(&args),
         Some("gate") => gate(&args),
-        Some("readme") => readme(&args),
+        Some("tools") => tools::run(args.has("--readme")),
         _ => {
-            eprintln!("Commands: fetch, measure, record, gate, readme. See benches/main.rs.");
+            eprintln!("Commands: fetch, measure, record, gate, tools. See benches/main.rs.");
             exit(2);
         }
     }

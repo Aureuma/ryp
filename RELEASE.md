@@ -40,17 +40,12 @@ Each archive has one folder with the binary, `LICENSE`, `THIRD-PARTY-NOTICES.md`
    `## [vX.Y.0] - YYYY-MM-DD` (UTC) at the top of `CHANGELOG.md`. The text of this entry becomes
    the release notes. If the linked libraries changed, update `THIRD-PARTY-NOTICES.md`.
 
-3. Measure the release and the previous one on the maintainer's Mac, and put the numbers in the table of
-   the README. Keep `TMPDIR` on a RAM disk with 4 GB of free space, so the SSD does not count:
+3. Measure the release and the other tools on the maintainer's Mac. This updates the table in the README.
+   It names a missing tool and how to install it. Close other programs first:
 
    ```sh
    cargo bench -p ryp-bench -- fetch
-   cargo build --locked --release
-   git clone --branch vPREVIOUS . target/benchmark/previous
-   (cd target/benchmark/previous && cargo build --locked --release)
-   cargo bench -p ryp-bench -- measure --subject . --baseline target/benchmark/previous \
-     --baseline-ref vPREVIOUS --out target/benchmark/local.json
-   cargo bench -p ryp-bench -- readme --results target/benchmark/local.json
+   cargo bench -p ryp-bench -- tools --readme
    ```
 
 4. Check locally, then commit only this and push:

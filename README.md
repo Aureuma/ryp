@@ -111,38 +111,34 @@ used. ryp is for what age does not offer: thresholds, required combinations and 
 
 ## Benchmarks
 
+<!-- tools:start -->
+Measured on 2026-12-30 on one machine:
+Mac Studio, Apple M5 Ultra, 30 cores (10 Super and 20 Performance), 96 GB of memory, macOS 27.3.
+Every tool ran on it with the same input,
+[enwik9](https://mattmahoney.net/dc/textdata.html), the 1,000,000,000 byte file of the Large Text
+Compression Benchmark, already cached in memory. Each number is the median of 5 runs after a
+warm-up, from the start of the program to its end. The tools used their default ciphers with a
+password, and age a key pair. GnuPG ran without compression. OpenSSL ran `enc -aes-256-ctr`, which
+does not detect changed data. rypt has no build for Apple silicon, so it ran through Rosetta 2.
+`cargo bench -p ryp-bench -- tools` repeats the measurement.
+
+| Tool | Version | Encrypt throughput | Decrypt throughput |
+|---|---|--:|--:|
+| ryp | 0.10.2 | 721 MiB/s | 719 MiB/s |
+| rypt | 0.8.0 | 832 MiB/s | 843 MiB/s |
+| age | 1.4.0 | 941 MiB/s | 918 MiB/s |
+| GnuPG | 2.5.24 | 164 MiB/s | 230 MiB/s |
+| OpenSSL | 4.1.1 | 866 MiB/s | 1373 MiB/s |
+<!-- tools:end -->
+
 ryp moves data through a pipeline of three threads: one reads, one encrypts or decrypts, and one writes.
 They work on different chunks of about 1 MiB at the same time, so input and output do not hold up the
 cryptography. The chunks are encrypted in order by a single thread, so throughput depends on the speed of
 one core and does not grow with the number of cores. Six chunk buffers circulate, so memory does not grow
 with the file: encrypting 1 GB took 9 MB of memory.
 
-| Tool | Encrypt, MB/s | Decrypt, MB/s | What was timed | Hardware |
-|---|--:|--:|---|---|
-| ryp 0.10.1 | 796 | 802 | the program, enwik9 | Mac Studio, Apple M5 Ultra, 30 cores, 96 GB memory, measured locally on 2026-12-30 |
-| ryp 0.10.1 `--fast` | 8451 | 7862 | the program, enwik9 | Mac Studio, Apple M5 Ultra, 30 cores, 96 GB memory, measured locally on 2026-12-30 |
-| ryp 0.9.0 | 805 | 797 | the program, enwik9 | Mac Studio, Apple M5 Ultra, 30 cores, 96 GB memory, measured locally on 2026-12-30 |
-| ryp 0.9.0 `--fast` | 8500 | 7877 | the program, enwik9 | Mac Studio, Apple M5 Ultra, 30 cores, 96 GB memory, measured locally on 2026-12-30 |
-| age 1.4.0 [^age] | 2724 | 2817 | published: only its stream code, 16 MiB in memory | AMD Ryzen AI 9 HX 370 |
-| GnuPG 2.3.5, CFB (default of `gpg -c`) [^cfb] | 783 | 1300 | published: the program, 4 GiB from memory | AMD Ryzen 5800X |
-| GnuPG 2.3.5, OCB [^ocb] | 4200 | 3000 | published: the program, 4 GiB from memory | AMD Ryzen 5800X |
-| OpenSSL, AES-256-CTR without authentication [^openssl] | 9742 | | published: only the cipher, `openssl speed`, 16 KiB blocks | AMD EPYC 9655 |
-
-Only the ryp numbers were measured for this table. The others are figures that each project published,
-from its own tests on its own hardware, so the rows show the order of magnitude and are not a ranking.
-
-- The ryp numbers are medians of 11 runs with a symmetric key, files in memory. The input is
-  [enwik9](https://mattmahoney.net/dc/textdata.html), the 1,000,000,000 byte file of the Large Text
-  Compression Benchmark. A password adds its key derivation once per file.
-- GitHub Actions times every change and stops a release that is much slower than before. Those numbers are
-  in the [benchmark history](benchmarks/HISTORY.md).
-
-[^age]: Benchmark in [pull request 753](https://github.com/FiloSottile/age/pull/753), released in 1.4.0.
-[^cfb]: Message of [commit ab177eed](https://github.com/gpg/gnupg/commit/ab177eed514f7f3432d78e7e6521ad24cc0f4762).
-[^ocb]: Messages of [commit 99e2c178](https://github.com/gpg/gnupg/commit/99e2c178c73cb6b82836b056ac658d8964fa7bc9)
-    for encryption and [commit ab177eed](https://github.com/gpg/gnupg/commit/ab177eed514f7f3432d78e7e6521ad24cc0f4762) for decryption.
-[^openssl]: Baseline in [pull request 30755](https://github.com/openssl/openssl/pull/30755), which adds a faster
-    path for processors with AVX-512.
+GitHub Actions times every change and stops a release that is much slower than before. Those numbers are in
+the [benchmark history](benchmarks/HISTORY.md).
 
 ## Development
 

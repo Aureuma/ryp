@@ -1,5 +1,5 @@
-//! Turns the samples of one benchmark run into a record of `benchmarks/HISTORY.md`, the ryp rows of
-//! the table in the README, and the verdict of the release check.
+//! Turns the samples of one benchmark run into a record of `benchmarks/HISTORY.md` and the verdict of
+//! the release check.
 
 use serde::{Deserialize, Serialize};
 use std::fmt::Write;
@@ -28,7 +28,6 @@ pub struct Run {
     pub url: String,
     pub rounds: usize,
     pub baseline_ref: String,
-    pub baseline_version: String,
     pub metrics: Vec<Metric>,
 }
 
@@ -188,45 +187,6 @@ impl Run {
         }
         out
     }
-
-    /// The README with the rows that start with `| ryp ` replaced by both versions of this run.
-    pub fn update_readme(&self, readme: &str) -> String {
-        let mut rows = String::new();
-        for (version, own) in [(&self.version, true), (&self.baseline_version, false)] {
-            for option in ["", " `--fast`"] {
-                let speed = |verb: &str| {
-                    let name = format!("{verb}, enwik9 stream{option}");
-                    let metric = self
-                        .metrics
-                        .iter()
-                        .find(|metric| metric.name == name)
-                        .unwrap();
-                    let samples = if own {
-                        &metric.samples
-                    } else {
-                        &metric.baseline_samples
-                    };
-                    rate(median(samples))
-                };
-                writeln!(
-                    rows,
-                    "| ryp {version}{option} | {} | {} | the program, enwik9 | {}, measured locally on {} |",
-                    speed("Encrypt"),
-                    speed("Decrypt"),
-                    self.runner,
-                    self.date.split(' ').next().unwrap(),
-                )
-                .unwrap();
-            }
-        }
-        let start = readme.find("\n| ryp ").expect("no ryp rows in the README") + 1;
-        let old: usize = readme[start..]
-            .split_inclusive('\n')
-            .take_while(|line| line.starts_with("| ryp "))
-            .map(str::len)
-            .sum();
-        format!("{}{rows}{}", &readme[..start], &readme[start + old..])
-    }
 }
 
 #[cfg(test)]
@@ -244,7 +204,6 @@ mod tests {
             url: "local".into(),
             rounds: samples.len(),
             baseline_ref: "v0.10.0".into(),
-            baseline_version: "0.10.0".into(),
             metrics: vec![Metric {
                 name: "Encrypt, 1 MiB files".into(),
                 unit: "MB/s".into(),
@@ -310,39 +269,5 @@ mod tests {
         old.metrics[0].unit = "MiB/s".into();
         let record = run(&[1000.0], &[1000.0], "a").record(&old.record("", ""), "");
         assert!(record.contains("| +0.0 % | n/a | n/a |"), "{record}");
-    }
-
-    #[test]
-    fn readme_gets_new_rows_only_for_ryp() {
-        let mut both = run(&[], &[], "a Mac");
-        both.metrics = ["Encrypt", "Decrypt"]
-            .iter()
-            .flat_map(|verb| {
-                ["", " `--fast`"].map(|option| format!("{verb}, enwik9 stream{option}"))
-            })
-            .zip([1.0, 2.0, 3.0, 4.0])
-            .map(|(name, speed)| Metric {
-                name,
-                unit: "MB/s".into(),
-                samples: vec![speed],
-                baseline_samples: vec![speed * 10.0],
-            })
-            .collect();
-        let readme = "top\n| Tool |\n|---|\n| ryp 0.1 | old |\n| age | 5 |\nryp end\n";
-        let updated = both.update_readme(readme);
-        assert!(
-            updated.starts_with("top\n| Tool |\n|---|\n| ryp 0.11.0 | 1.0 | 3.0 | "),
-            "{updated}"
-        );
-        assert!(
-            updated.contains("\n| ryp 0.11.0 `--fast` | 2.0 | 4.0 | "),
-            "{updated}"
-        );
-        assert!(
-            updated.contains("\n| ryp 0.10.0 `--fast` | 20.0 | 40.0 | "),
-            "{updated}"
-        );
-        assert!(updated.ends_with(" |\n| age | 5 |\nryp end\n"), "{updated}");
-        assert!(!updated.contains("old"));
     }
 }

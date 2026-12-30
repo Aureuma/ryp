@@ -35,19 +35,30 @@ fn sha256(mut input: impl Read, mut copy: impl Write) -> io::Result<String> {
         .collect())
 }
 
+pub fn file_sha256(path: &Path) -> String {
+    sha256(File::open(path).unwrap(), io::sink()).unwrap()
+}
+
+/// Stores the body of the response. The caller checks it.
+pub fn download(url: &str, path: &Path) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    println!("Downloading {url}");
+    let part = path.with_added_extension("part");
+    let mut response = ureq::get(url).call().unwrap();
+    let mut file = File::create(&part).unwrap();
+    io::copy(&mut response.body_mut().as_reader(), &mut file).unwrap();
+    fs::rename(&part, path).unwrap();
+}
+
 /// Downloads and unpacks the file unless a good copy exists. Nothing unverified gets the final name.
 pub fn fetch() {
     let path = Path::new(PATH);
-    if path.exists() && sha256(File::open(path).unwrap(), io::sink()).unwrap() == SHA256 {
+    if path.exists() && file_sha256(path) == SHA256 {
         println!("{PATH} is complete.");
         return;
     }
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
     let archive = path.with_extension("zip");
-    println!("Downloading {URL}");
-    let mut response = ureq::get(URL).call().unwrap();
-    let mut file = File::create(&archive).unwrap();
-    io::copy(&mut response.body_mut().as_reader(), &mut file).unwrap();
+    download(URL, &archive);
 
     let part = path.with_extension("part");
     let mut archive_reader = zip::ZipArchive::new(File::open(&archive).unwrap()).unwrap();
