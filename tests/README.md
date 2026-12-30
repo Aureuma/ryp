@@ -40,5 +40,4 @@ settled here:
 
 The other ideas in `TODO.md` were features, for example signatures, a password strength warning, padding
 to hide the file size, locked memory and folder encryption. They are out of scope because ryp keeps the
-behavior and the format of the original. The README lists the resulting limits under Security. The old
-notes remain in the [original repository](https://github.com/ashtuchkin/rypt/tree/6cfe9ad1908f3563d2af954fd952c2f906cae8e8).
+behavior and the format of the original. The old notes remain in the [original repository](https://github.com/ashtuchkin/rypt/tree/6cfe9ad1908f3563d2af954fd952c2f906cae8e8).

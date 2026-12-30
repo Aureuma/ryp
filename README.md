@@ -11,8 +11,6 @@ key pairs, or combinations of them such as any two of three passwords.
 - Authenticates everything. A changed, reordered or cut file fails to decrypt.
 - Reads and writes the file format of rypt 0.8.0, the tool it is based on.
 
-ryp has had no independent security audit. Read [Security](#security) before you rely on it.
-
 ## Installation
 
 With [Homebrew](https://brew.sh), on macOS or Linux:
@@ -97,41 +95,6 @@ or `--discard-inputs` instead of answering the question at the end.
 | `-v`, `-q` | print more or less |
 
 `ryp --help` lists all options. The exit code is 0 on success and 1 if anything failed.
-
-## Files from rypt
-
-ryp continues [rypt](https://github.com/ashtuchkin/rypt) 0.8.0 under a new name. The commands and
-options are the same, and so is the file format:
-
-- `ryp -d file.rypt` decrypts files made by rypt, without extra options. Existing key files work too.
-- rypt 0.8.0 decrypts files made by ryp with `rypt -d -S ryp file.ryp`.
-- New files end in `.ryp`. Use `-S rypt` to keep the old suffix.
-
-Every change is tested against the original program in both directions. [INTERNALS.md](INTERNALS.md)
-describes the format.
-
-## Security
-
-ryp is adapted from a third-party tool that had been unmaintained since 2019. Neither the original nor
-ryp has been audited. Its limits:
-
-- **The sender is not proven.** Anyone with your public key can make a file you can decrypt. A
-  file encrypted for a key pair carries no signature.
-- **Private key files are not encrypted.** ryp makes them readable only by you on macOS and Linux.
-  Protect them, or encrypt them with a password.
-- **A stream is checked chunk by chunk** (about 1 MiB each). With `ryp -d | program`, the program
-  receives verified data before ryp has seen the end of the file. Check the exit code of `ryp` before
-  you trust that nothing is missing. In file mode a failed output is deleted.
-- **The size of the file is visible**, and so is how many keys it has and how they are combined.
-- **Password strength is up to you.** Argon2id slows guessing down, with 64 MiB of memory per
-  guess, but does not save a weak password. ryp does not warn about one.
-- **Deleting originals is ordinary deletion.** The data may still be recoverable from the disk.
-- **Secrets are not locked in memory** and could reach the swap file.
-- **Key pairs are not safe against a future quantum computer.** Passwords and symmetric keys do not
-  have this problem.
-
-To report a vulnerability, open an [issue](https://github.com/Aureuma/ryp/issues) that asks for a private
-contact, without the details.
 
 ## Other tools
 
