@@ -1,6 +1,6 @@
 [package]
 name = "ryp"
-version = "0.10.6"
+version = "0.10.7"
 authors = ["Alexander Shtuchkin <ashtuchkin@gmail.com>", "Aureuma"]
 edition = "2024"
 rust-version = "1.101.0"
@@ -15,16 +15,28 @@ autobenches = false
 
 [dependencies]
 anyhow = "1"
+cap-std = "4"
 getopts = "0.2"
 libsodium-sys-stable = "1.25"
 prost = "0.14"
 thiserror = "2"
 
 [target.'cfg(unix)'.dependencies]
+cap-fs-ext = "4"
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101", features = ["Win32_System_Console"] }
+windows-sys = { version = "0.101", features = [
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
+    "Win32_Foundation",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_IO",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 hex-literal = "1"

@@ -12,6 +12,8 @@ mod header_io;
 mod io_streams;
 #[cfg(test)]
 mod legacy_readers;
+#[allow(dead_code)]
+mod platform;
 mod progress;
 mod proto;
 mod shamir;
