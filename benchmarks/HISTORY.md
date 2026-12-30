@@ -53,3 +53,39 @@ Other tools on the same machine, one 256 MiB file, best of three:
 | `age` | 1.1.1 | yes | 561 | 510 |
 | `gpg -c` | 2.4.4 | at the end | 476 | 577 |
 | `openssl enc` | 3.0.13 | no | 1232 | 1120 |
+
+## 2026-12-30 08:17 UTC, ryp 0.10.0
+
+- Commit: [`95e768133471d9998760cda3764d6ffaa43dc191`](https://github.com/Aureuma/ryp/commit/95e768133471d9998760cda3764d6ffaa43dc191)
+- Rust: rustc 1.101.0 (4fe83d837 2026-12-22)
+- Libraries: libsodium 1.0.23, libsodium-sys-stable 1.25.0, prost 0.14.6
+- Runner: ubuntu-24.04-arm, Neoverse-N2, 4 cores
+- Run: https://github.com/Aureuma/ryp/actions/runs/52709462093, median of 15 rounds
+- Check: passed, no metric is more than 20 % below the v0.10.0 code
+
+| Metric | Median | v0.10.0 code, same run | Change, same run | Since BASELINE record | Since previous record |
+|---|--:|--:|--:|--:|--:|
+| Encrypt, 1 KiB files | 1306 files/s | 1310 files/s | -0.3 % | -0.1 % | -0.1 % |
+| Decrypt, 1 KiB files | 1341 files/s | 1351 files/s | -0.7 % | -0.3 % | -0.3 % |
+| Encrypt, 1 MiB files | 291 MiB/s | 293 MiB/s | -0.6 % | +0.8 % | +0.8 % |
+| Decrypt, 1 MiB files | 296 MiB/s | 296 MiB/s | +0.3 % | +1.2 % | +1.2 % |
+| Encrypt, 256 MiB stream | 442 MiB/s | 442 MiB/s | +0.0 % | +0.1 % | +0.1 % |
+| Decrypt, 256 MiB stream | 443 MiB/s | 443 MiB/s | +0.0 % | +0.0 % | +0.0 % |
+| Encrypt, 256 MiB stream, `--fast` | 3003 MiB/s | 3003 MiB/s | -0.0 % | +0.9 % | +0.9 % |
+| Decrypt, 256 MiB stream, `--fast` | 3059 MiB/s | 3048 MiB/s | +0.4 % | +0.5 % | +0.5 % |
+| Encrypt, 1 KiB stream, password | 7.1 runs/s | 7.2 runs/s | -0.6 % | +4.5 % | +4.5 % |
+| Decrypt, 1 KiB stream, password | 7.2 runs/s | 7.1 runs/s | +1.8 % | +4.2 % | +4.2 % |
+| Encrypt, 1 KiB files, public key | 1221 files/s | 1209 files/s | +1.0 % | +4.2 % | +4.2 % |
+| Decrypt, 1 KiB files, public key | 1252 files/s | 1240 files/s | +1.0 % | +4.0 % | +4.0 % |
+| Encrypt, 1 KiB files, 2 of 3 keys | 1296 files/s | 1293 files/s | +0.3 % | +2.2 % | +2.2 % |
+| Decrypt, 1 KiB files, 2 of 3 keys | 1325 files/s | 1332 files/s | -0.5 % | +1.2 % | +1.2 % |
+
+Other tools on the same machine, one 256 MiB file, best of three:
+
+| Tool | Version | Data authenticated | Encrypt, MiB/s | Decrypt, MiB/s |
+|---|---|---|--:|--:|
+| `ryp` | 0.10.0 | yes | 443 | 443 |
+| `ryp --fast` | 0.10.0 | yes | 3007 | 3010 |
+| `age` | 1.1.1 | yes | 550 | 504 |
+| `gpg -c` | 2.4.4 | at the end | 479 | 574 |
+| `openssl enc` | 3.0.13 | no | 1225 | 1135 |
