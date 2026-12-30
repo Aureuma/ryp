@@ -26,7 +26,7 @@ Other ways:
 - **Binary**: download the archive for your system from the
   [releases](https://github.com/SHi-ON/ryp/releases), check it against `checksums.txt`, and put
   `ryp` in your `PATH`.
-- **Cargo**, with [Rust](https://rustup.rs) and a C compiler:
+- **Cargo**, with [Rust](https://rustup.rs) 1.101.0 or later and a C compiler:
 
   ```sh
   cargo install --locked --git https://github.com/SHi-ON/ryp
@@ -130,8 +130,8 @@ RYP has been audited. Its limits:
 - **Key pairs are not safe against a future quantum computer.** Passwords and symmetric keys do not
   have this problem.
 
-Report a vulnerability privately through
-[GitHub](https://github.com/SHi-ON/ryp/security/advisories/new).
+To report a vulnerability, open an [issue](https://github.com/SHi-ON/ryp/issues) that asks for a private
+contact, without the details.
 
 ## Other tools
 
