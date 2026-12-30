@@ -62,7 +62,8 @@ pub fn stamp_file(file: &File) -> io::Result<Stamp> {
 }
 
 /// The stamp of a file that is about to be read, chosen so that every later change gives another one.
-pub fn settled_stamp(file: &mut File) -> io::Result<Stamp> {
+/// `None` if the file changes all the time.
+pub fn settled_stamp(file: &mut File) -> io::Result<Option<Stamp>> {
     use std::io::{Read, Seek};
 
     if system::is_placeholder(file)? {
@@ -70,13 +71,15 @@ pub fn settled_stamp(file: &mut File) -> io::Result<Stamp> {
         let _: usize = file.read(&mut [0])?;
         file.rewind()?;
     }
-    let stamp = stamp_file(file)?;
-    let wait = unsettled(&stamp, SystemTime::now());
-    if wait.is_zero() {
-        return Ok(stamp);
+    for _ in 0..4 {
+        let stamp = stamp_file(file)?;
+        let wait = unsettled(&stamp, SystemTime::now());
+        if wait.is_zero() {
+            return Ok(Some(stamp));
+        }
+        std::thread::sleep(wait);
     }
-    std::thread::sleep(wait);
-    stamp_file(file)
+    Ok(None)
 }
 
 /// How long a change could still leave the times as they are, because the filesystem or the system
@@ -84,8 +87,9 @@ pub fn settled_stamp(file: &mut File) -> io::Result<Stamp> {
 fn unsettled(stamp: &Stamp, now: SystemTime) -> Duration {
     let whole = |time: (i64, u32)| time.1.is_multiple_of(10_000_000);
     let step = if whole(stamp.modified) && whole(stamp.changed) {
-        // FAT counts in steps of two seconds, and others in seconds.
-        Duration::from_secs(2)
+        // FAT counts in steps of two seconds, and others in seconds. The rest is for a write that started
+        // before the step ended and is still running.
+        Duration::from_millis(2200)
     } else if cfg!(target_os = "macos") {
         return Duration::ZERO;
     } else {
@@ -137,6 +141,11 @@ pub fn create_private_file(parent: &Dir, name: &OsStr) -> io::Result<File> {
 /// Creates and opens a directory that only the current user can access. Fails if the name exists.
 pub fn create_private_dir(parent: &Dir, name: &OsStr) -> io::Result<Dir> {
     system::create_private_dir(parent, component(name)?)
+}
+
+/// Takes back all rights that `set_default_rights` or `copy_rights` gave, so that the file can be deleted.
+pub fn make_private(file: &File) -> io::Result<()> {
+    system::make_private(file)
 }
 
 /// Gives a private file the rights that a new file in `parent` gets. `probe` is an unused name there.
@@ -429,15 +438,15 @@ mod tests {
             };
             unsettled(&stamp, now)
         };
-        assert_eq!(wait((99, 0), (0, 0)), Duration::from_secs(1));
-        assert_eq!(wait((99, 10_000_000), (98, 0)), Duration::from_millis(1010));
-        assert_eq!(wait((98, 0), (98, 0)), Duration::ZERO);
+        assert_eq!(wait((99, 0), (0, 0)), Duration::from_millis(1200));
+        assert_eq!(wait((99, 10_000_000), (98, 0)), Duration::from_millis(1210));
+        assert_eq!(wait((97, 0), (97, 0)), Duration::ZERO);
         assert_eq!(wait((200, 0), (200, 0)), Duration::ZERO);
-        let fine = wait((99, 995_000_001), (99, 995_000_001));
+        let fine = wait((99, 995_000_100), (99, 995_000_100));
         let expected = Duration::from_nanos(if cfg!(target_os = "macos") {
             0
         } else {
-            15_000_001
+            15_000_100
         });
         assert_eq!(fine, expected);
     }

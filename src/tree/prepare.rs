@@ -69,6 +69,9 @@ impl SourceFile {
         let opened = platform::settled_stamp(&mut file).with_context(|| {
             format!("Error reading '{path}'. If it is in the cloud, download the folder first")
         })?;
+        let opened = opened.with_context(|| {
+            format!("'{path}' changes all the time. Try again when nothing writes to it.")
+        })?;
         ensure!(
             opened.kind == Kind::File,
             "'{path}' changed while the folder was read. Try again when nothing writes to it."

@@ -258,6 +258,8 @@ impl StagedFile {
     fn remove(&self) -> anyhow::Result<()> {
         let result = self.is_named(&self.dir, &self.name).and_then(|ours| {
             if ours {
+                // The rights of a file to replace can forbid this.
+                platform::make_private(&self.file)?;
                 platform::remove_file(&self.dir, &self.name)
             } else {
                 Err(replaced())

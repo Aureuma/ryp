@@ -1380,6 +1380,126 @@ mod unix {
     }
 
     #[test]
+    fn the_warning_about_a_change_also_appears_without_a_terminal() {
+        for (options, warns) in [(&[][..], true), (&["-q"], true), (&["-qq"], false)] {
+            let place = Place::new();
+            place.write("big", vec![b'b'; BIG]);
+            let source = place.work.join("big");
+            let args = [options, &["big"]].concat();
+            let running = place.start_halfway(&mut place.ryp(&args));
+            change(&source, &[b'x'; BIG], false);
+            resume(&running);
+            let output = running.finish();
+            assert_success(&output);
+            let stderr = stderr_text(&output);
+            if warns {
+                let message = "Warning: 'big' changed while it was read";
+                assert!(stderr.starts_with(message), "{options:?}: {stderr}");
+                assert_eq!(stderr.lines().count(), 1, "{options:?}: {stderr}");
+            } else {
+                assert_eq!(stderr, "", "{options:?}");
+            }
+        }
+    }
+
+    /// A thread that gives a file another version again and again. Each one is a single write of one
+    /// repeated byte, so different bytes in a copy are a mixture.
+    struct Rewriter {
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        thread: Option<thread::JoinHandle<()>>,
+    }
+
+    impl Rewriter {
+        fn new(path: &Path, len: usize) -> Rewriter {
+            use std::os::unix::fs::FileExt;
+            use std::sync::atomic::Ordering::Relaxed;
+
+            let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let stopped = stop.clone();
+            let thread = thread::spawn(move || {
+                let mut random = util::Prng::new(len as u64);
+                for version in (b'a'..=b'z').cycle() {
+                    if stopped.load(Relaxed) {
+                        return;
+                    }
+                    let written = file.write_at(&vec![version; len], 0).unwrap();
+                    assert_eq!(written, len, "a version needs a single write");
+                    // Mostly short, and sometimes longer than ryp waits for a file to settle.
+                    let pause = if random.next_u64() % 4 == 0 { 40 } else { 4 };
+                    let pause = 1 + random.next_u64() % pause;
+                    thread::sleep(Duration::from_millis(pause));
+                }
+            });
+            Rewriter {
+                stop,
+                thread: Some(thread),
+            }
+        }
+    }
+
+    impl Drop for Rewriter {
+        fn drop(&mut self) {
+            self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            let result = self.thread.take().unwrap().join();
+            assert!(result.is_ok() || thread::panicking());
+        }
+    }
+
+    fn assert_one_version(path: &Path, len: usize, case: &str) {
+        let content = fs::read(path).unwrap();
+        assert_eq!(content.len(), len, "{case}");
+        let first = content[0];
+        let other = content.iter().position(|byte| *byte != first);
+        assert_eq!(other, None, "{case}: a mixture of versions");
+    }
+
+    /// The timing is random, but every outcome has a rule: a complete version, or a message.
+    #[test]
+    fn a_source_that_changes_all_the_time_gives_no_mixture() {
+        // A worker reads the first size as a whole, and the second one goes directly to the stream. The
+        // last one is more than the pipeline holds, so that reading takes longer than most pauses.
+        for (len, rounds) in [(200_000, 30), (2_000_000, 30), (12_000_000, 5)] {
+            let place = Place::new();
+            place.write("Tree/a", "a");
+            place.write("Tree/busy", vec![b'a'; len]);
+            place.write("Tree/z", "z");
+            let rewriter = Rewriter::new(&place.work.join("Tree/busy"), len);
+            let mut complete = [0, 0];
+            for round in 0..rounds {
+                let case = format!("{len} bytes, round {round}");
+                let output = start(&mut place.ryp(&["Tree"])).finish();
+                if output.status.success() {
+                    complete[0] += 1;
+                    place.succeed(&["-d", "-o", "Restored", "Tree.ryp"]);
+                    assert_one_version(&place.work.join("Restored/busy"), len, &case);
+                    fs::remove_dir_all(place.work.join("Restored")).unwrap();
+                    fs::remove_file(place.work.join("Tree.ryp")).unwrap();
+                } else {
+                    assert_refused(&output, "'Tree/busy' change", &case);
+                }
+                assert_eq!(place.names(), ["Tree"], "{case}");
+
+                let output = start(&mut place.ryp(&["-o", "file.ryp", "Tree/busy"])).finish();
+                assert_success(&output);
+                let stderr = stderr_text(&output);
+                if stderr.is_empty() {
+                    complete[1] += 1;
+                    place.succeed(&["-d", "file.ryp"]);
+                    assert_one_version(&place.work.join("file"), len, &case);
+                    fs::remove_file(place.work.join("file")).unwrap();
+                } else {
+                    let message = "Warning: 'Tree/busy' changed while it was read";
+                    assert!(stderr.contains(message), "{case}: {stderr}");
+                }
+                fs::remove_file(place.work.join("file.ryp")).unwrap();
+            }
+            drop(rewriter);
+            println!("{len} bytes: {complete:?} of {rounds} rounds were complete");
+        }
+    }
+
+    #[test]
     fn an_interrupt_at_the_question_deletes_nothing() {
         for args in [&["a"][..], &["a", "b"]] {
             let place = Place::new();
@@ -1558,6 +1678,90 @@ mod unix {
                 drop(writer);
                 assert!(fs::symlink_metadata(&fifo).is_ok(), "{case}");
             }
+        }
+    }
+
+    /// Reading changes the times of a pipe, which says nothing about its data.
+    #[test]
+    fn a_named_pipe_with_data_is_read_without_a_warning() {
+        let place = Place::new();
+        let content = util::Prng::new(802).bytes(300_000);
+        place.write("file", &content);
+        place.succeed(&["file"]);
+        let encrypted = fs::read(place.work.join("file.ryp")).unwrap();
+        for (options, input, output, data) in [
+            (&["-f"][..], "fifo", "fifo.ryp", &content),
+            (&["-D", "-f"], "fifo", "fifo.ryp", &content),
+            (&["-d", "-f"], "fifo.ryp", "fifo", &encrypted),
+            (&["-d", "-D", "-f"], "fifo.ryp", "fifo", &encrypted),
+        ] {
+            for terminal in [false, true] {
+                let case = format!("{options:?}, terminal: {terminal}");
+                let fifo = place.work.join(input);
+                make_fifo(&fifo);
+                let (path, data) = (fifo.clone(), data.clone());
+                // It waits until ryp opens the pipe, and forever if ryp fails before.
+                let writer = thread::spawn(move || fs::write(path, data).unwrap());
+                let mut command = place.ryp(&[options, &[input]].concat());
+                command.tty_override(terminal, terminal, terminal);
+                let result = start(&mut command).finish();
+                assert_success(&result);
+                writer.join().unwrap();
+                let stderr = stderr_text(&result);
+                assert!(!stderr.contains("changed"), "{case}: {stderr}");
+                assert!(!stderr.contains("Remove original"), "{case}: {stderr}");
+                assert!(terminal || stderr.is_empty(), "{case}: {stderr}");
+                assert!(fs::symlink_metadata(&fifo).is_ok(), "{case}: no pipe");
+                fs::remove_file(&fifo).unwrap();
+
+                let output = place.work.join(output);
+                if options.contains(&"-d") {
+                    assert!(fs::read(&output).unwrap() == content, "{case}");
+                } else {
+                    place.succeed(&["-d", "-o", "copy", "fifo.ryp"]);
+                    let copy = place.work.join("copy");
+                    assert!(fs::read(&copy).unwrap() == content, "{case}");
+                    fs::remove_file(copy).unwrap();
+                }
+                fs::remove_file(output).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn an_interrupt_ends_the_wait_for_the_rest_of_a_folder_in_a_pipe() {
+        let place = Place::new();
+        place.write_big_tree();
+        place.write("file", "file");
+        place.succeed(&["-o", "Archive.ryp", "Tree"]);
+        place.succeed(&["-D", "file"]);
+        let encrypted = fs::read(place.work.join("Archive.ryp")).unwrap();
+        for inputs in [&["fifo.ryp"][..], &["file.ryp", "fifo.ryp"]] {
+            let case = format!("{inputs:?}");
+            let fifo = place.work.join("fifo.ryp");
+            make_fifo(&fifo);
+            let mut options = fs::OpenOptions::new();
+            let pipe = options.read(true).write(true).open(&fifo).unwrap();
+            let mut writer = pipe.try_clone().unwrap();
+            // Three chunks and a half. Then nothing comes, but the pipe stays open.
+            let part = encrypted[..7 << 19].to_vec();
+            thread::spawn(move || writer.write_all(&part));
+            let mut command = place.ryp(&[&["-d", "-f"][..], inputs].concat());
+            let mut running = start(with_default_signals(&mut command));
+            while place.staged_bytes() < MIB {
+                assert!(!running.has_ended(), "{case}");
+                thread::sleep(Duration::from_millis(1));
+            }
+            // Until it has read what there is.
+            thread::sleep(Duration::from_millis(200));
+            send(&running, libc::SIGINT);
+            let output = running.finish_within(Duration::from_secs(10));
+            assert_ended_by(libc::SIGINT, &output, "", &case);
+            drop(pipe);
+            assert!(!place.work.join("fifo").exists(), "{case}");
+            // The program could not clean up.
+            fs::remove_dir_all(place.stage()).unwrap();
+            fs::remove_file(&fifo).unwrap();
         }
     }
 
@@ -1813,6 +2017,38 @@ mod unix {
             }
         }
 
+        /// The new file gets the access list of the old one before it takes its place. Then the list
+        /// also forbids to delete the new file.
+        #[test]
+        fn a_file_that_nobody_may_delete_leaves_no_stage() {
+            let place = Place::new();
+            place.write("data", "new content");
+            place.succeed(&["data"]);
+            for (args, target) in [
+                (["-d", "-f", "data.ryp"].as_slice(), "data"),
+                (&["-f", "data"], "data.ryp"),
+            ] {
+                let old = place.work.join(target);
+                let content = fs::read(&old).unwrap();
+                fs::write(&old, "old").unwrap();
+                run("/bin/chmod", &["+a", "everyone deny delete"], &old);
+                let list = acl(&old);
+                let before = tree(&place.work);
+                let output = start(&mut place.ryp(args)).finish();
+                let (after, list_after) = (tree(&place.work), acl(&old));
+                // The test could not delete these files either.
+                for name in place.names() {
+                    run("/bin/chmod", &["-N"], &place.work.join(name));
+                }
+                let case = format!("{args:?}");
+                assert_refused(&output, &format!("Error replacing '{target}'"), &case);
+                assert!(!stderr_text(&output).contains("remains"), "{case}");
+                assert_same(&before, &after, &case);
+                assert_eq!(list_after, list, "{case}");
+                fs::write(&old, content).unwrap();
+            }
+        }
+
         #[test]
         fn force_keeps_the_access_list_and_attributes() {
             for shared in [false, true] {
@@ -1900,34 +2136,94 @@ mod unix {
             );
         }
 
+        /// Returns false if this system or filesystem has no access lists.
+        #[must_use]
+        fn set_acl(args: &[&str], path: &Path) -> bool {
+            match Command::new("setfacl").args(args).arg(path).output() {
+                Ok(output) if output.status.success() => true,
+                result => {
+                    eprintln!("skipped: no access lists here: {result:?}");
+                    false
+                }
+            }
+        }
+
+        fn acl(path: &Path) -> String {
+            let mut command = Command::new("getfacl");
+            let output = command.args(["-c", "-n", "-p"]).arg(path).output();
+            let output = output.unwrap();
+            assert_success(&output);
+            util::stdout_text(&output)
+        }
+
         #[test]
         fn force_keeps_the_access_list() {
             let place = Place::new();
             place.write("probe", "");
-            let set = |path: &Path| {
-                let mut command = Command::new("setfacl");
-                command.args(["-m", "u:65534:r"]).arg(path).output()
-            };
-            match set(&place.work.join("probe")) {
-                Ok(output) if output.status.success() => {}
-                result => {
-                    eprintln!("skipped: no access lists here: {result:?}");
-                    return;
-                }
+            if !set_acl(&["-m", "u:65534:r"], &place.work.join("probe")) {
+                return;
             }
             assert_force_keeps(
                 &place,
                 |path| {
                     set_mode(path, 0o640);
-                    assert_success(&set(path).unwrap());
+                    assert!(set_acl(&["-m", "u:65534:r"], path));
+                    assert!(acl(path).contains("user:65534:r"));
                 },
+                |path| (acl(path), mode(path)),
+            );
+        }
+
+        #[test]
+        fn the_default_access_list_of_a_directory_is_only_for_new_files() {
+            let place = Place::new();
+            place.write_big_tree();
+            if !set_acl(&["-d", "-m", "u:1234:rwx"], &place.work) {
+                return;
+            }
+            place.write("normal", "");
+            let normal = acl(&place.work.join("normal"));
+            assert!(normal.contains("user:1234:"), "{normal}");
+            // More lines than owner, group and others, or a list for what is created in a directory.
+            let is_extended = |path: &Path| acl(path).trim_end().lines().count() != 3;
+
+            let running = place.start_halfway(&mut place.ryp(&["-o", "Archive.ryp", "Tree"]));
+            assert!(!is_extended(&place.stage()));
+            assert_eq!(mode(&place.stage()), 0o600);
+            resume(&running);
+            assert_success(&running.finish());
+            let archive = place.work.join("Archive.ryp");
+            assert_eq!(acl(&archive), normal);
+            assert_eq!(mode(&archive), mode(&place.work.join("normal")));
+
+            let running = place.start_halfway(&mut place.ryp(&["-d", "Archive.ryp"]));
+            let stage = place.stage();
+            let restored = place.work.join("Archive");
+            let check = |root: &Path| {
+                assert!(!is_extended(root), "{}", acl(root));
+                let entries = tree(root);
+                assert!(entries.len() >= 2);
+                for path in entries.keys() {
+                    let path = root.join(path);
+                    assert!(!is_extended(&path), "{}: {}", path.display(), acl(&path));
+                    let expected = if path.is_dir() { 0o700 } else { 0o600 };
+                    assert_eq!(mode(&path), expected, "{}", path.display());
+                }
+            };
+            check(&stage);
+            resume(&running);
+            assert_success(&running.finish());
+            check(&restored);
+
+            // The replaced file has no list, so nobody else gets access to the new one.
+            assert_force_keeps(
+                &place,
                 |path| {
-                    let mut command = Command::new("getfacl");
-                    command.args(["-c", "-n", "-p"]).arg(path);
-                    let list = util::stdout_text(&command.output().unwrap());
-                    assert!(list.contains("user:65534:r"), "{list}");
-                    (list, mode(path))
+                    assert!(set_acl(&["-b"], path));
+                    set_mode(path, 0o640);
+                    assert!(!is_extended(path));
                 },
+                |path| (acl(path), mode(path)),
             );
         }
     }

@@ -199,13 +199,13 @@ fn show(path: &Path) -> String {
 /// Nothing but a signal ends the wait for a named pipe, so Ctrl-C ends the program at once. An unfinished
 /// output then stays behind.
 fn stop_listening_if_input_can_block(path: &Path) {
-    if std::fs::metadata(path).is_ok_and(|metadata| !metadata.is_file()) {
+    if input_can_block(path) {
         cancel::stop_listening();
     }
 }
 
-fn can_block(original: &Option<Original>) -> bool {
-    original.as_ref().is_some_and(Original::can_block)
+fn input_can_block(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|metadata| !metadata.is_file() && !metadata.is_dir())
 }
 
 /// The file that a job makes, if any.
@@ -223,14 +223,14 @@ enum Output {
 }
 
 impl Output {
-    fn stage(path: &Path, how: Publish, input_can_block: bool) -> anyhow::Result<Output> {
+    fn stage(input: &Path, path: &Path, how: Publish) -> anyhow::Result<Output> {
         let target = Target::open(path)?;
         ensure!(
             how == Publish::ReplaceFile || !target.exists()?,
             "Error creating '{}': File exists",
             show(path)
         );
-        if !input_can_block {
+        if !input_can_block(input) {
             cancel::listen();
         }
         Ok(Output::File(StagedFile::create(target)?, how))
@@ -368,8 +368,8 @@ impl Runner<'_> {
         let saved_as = saved_as(&destination);
         let mut output = match destination {
             Destination::Stdout(output) => Output::Stream(output.open(self.opts.force)?),
-            Destination::Encrypted { path } => {
-                Output::stage(&path, self.file_publication(), can_block(&original))?
+            Destination::Encrypted { path: archive } => {
+                Output::stage(&path, &archive, self.file_publication())?
             }
             _ => unreachable!("not a destination of an encryption"),
         };
@@ -393,6 +393,10 @@ impl Runner<'_> {
         let (Some(mut original), Some(output)) = (original, output) else {
             return Ok(None);
         };
+        if original.can_block() {
+            // A named pipe always changes, and there is no content to delete.
+            return Ok(None);
+        }
         if original.is_unchanged()? {
             return Ok(Some(Removable { original, output }));
         }
@@ -408,7 +412,7 @@ impl Runner<'_> {
             ),
             message
         );
-        self.ui.println(0, &format!("Warning: {message}."))?;
+        self.ui.println(-1, &format!("Warning: {message}."))?;
         Ok(None)
     }
 
@@ -427,7 +431,7 @@ impl Runner<'_> {
         let target = Target::open(archive)?;
         let stage_parent = platform::stamp_dir(&target.parent)?.id;
         drop(target);
-        let mut output = Output::stage(archive, Publish::NoReplace, false)?;
+        let mut output = Output::stage(path, archive, Publish::NoReplace)?;
         let walker = Walker::new(root, path, LIMITS, Some(stage_parent))?;
         let (reader, encoded) = TreeReader::new(walker, Policy::new(WORKERS))?;
 
@@ -490,14 +494,7 @@ impl Runner<'_> {
             PayloadKind::RawBytes => {
                 self.print_header(&mut printer, &path, Some(&destination));
                 printer.print_progress(header_bytes);
-                self.decrypt_file(
-                    printer,
-                    &path,
-                    input,
-                    header,
-                    destination,
-                    can_block(&original),
-                )?;
+                self.decrypt_file(printer, &path, input, header, destination)?;
                 self.removable(original, saved_as)
             }
             PayloadKind::DirectoryV1 => {
@@ -518,12 +515,11 @@ impl Runner<'_> {
         input: Reader,
         header: DecryptedHeader,
         destination: Destination,
-        input_can_block: bool,
     ) -> anyhow::Result<()> {
         let mut output = match destination {
             Destination::Stdout(output) => Output::Stream(output.open(self.opts.force)?),
-            Destination::Decrypted { path, .. } => {
-                Output::stage(&path, self.file_publication(), input_can_block)?
+            Destination::Decrypted { path: plain, .. } => {
+                Output::stage(path, &plain, self.file_publication())?
             }
             Destination::Nothing => {
                 let count = convert_stream(
@@ -585,11 +581,13 @@ impl Runner<'_> {
         let (target, renamed) = self.choose_folder(archive, path, explicit)?;
         printer.print_tree_restore_header(archive, &target.path, self.index, self.total);
         if let Some(advice) = sync_warning(&target.path) {
-            self.ui.println(0, &advice)?;
+            self.ui.println(-1, &advice)?;
         }
         printer.print_progress(header_bytes);
 
-        cancel::listen();
+        if !input_can_block(archive) {
+            cancel::listen();
+        }
         let stage = StagedTree::create(target)?;
         let sink = RestoreSink::new(stage.root()?, Policy::new(WORKERS));
         let converted = convert_stream(

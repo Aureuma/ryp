@@ -150,8 +150,7 @@ pub fn create_private_file(parent: &Dir, name: &OsStr) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create_new(true).mode(0o600);
     let file = parent.open_with(name, &options)?;
-    #[cfg(target_os = "macos")]
-    acl::clear(file.as_fd()).inspect_err(|_| {
+    clear_access_list(file.as_fd()).inspect_err(|_| {
         let _ = parent.remove_file(name);
     })?;
     Ok(file)
@@ -162,13 +161,41 @@ pub fn create_private_dir(parent: &Dir, name: &OsStr) -> io::Result<Dir> {
     parent.create_dir_with(name, builder.mode(0o700))?;
     let open = || {
         let dir = open_child_dir(parent, name)?;
-        #[cfg(target_os = "macos")]
-        acl::clear(dir.as_fd())?;
+        // The handle of a `Dir` can be one that only finds names.
+        clear_access_list(dir.open(".")?.as_fd())?;
         Ok(dir)
     };
     open().inspect_err(|_| {
         let _ = parent.remove_dir(name);
     })
+}
+
+pub fn make_private(file: &File) -> io::Result<()> {
+    clear_access_list(file.as_fd())?;
+    set_mode(file, 0o600)
+}
+
+/// Removes the entries that came from the parent. They could let others in, now or with a later mode.
+#[cfg(target_os = "macos")]
+fn clear_access_list(fd: BorrowedFd) -> io::Result<()> {
+    acl::clear(fd)
+}
+
+/// As on macOS. A directory also has a list for what is created in it.
+#[cfg(target_os = "linux")]
+fn clear_access_list(fd: BorrowedFd) -> io::Result<()> {
+    for name in [c"system.posix_acl_access", c"system.posix_acl_default"] {
+        // SAFETY: the descriptor is open and the name is a C string.
+        match check(unsafe { libc::fremovexattr(fd.as_raw_fd(), name.as_ptr()) }) {
+            Err(error)
+                if error.raw_os_error() != Some(libc::ENODATA) && !is_unsupported(&error) =>
+            {
+                return Err(error);
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// The access lists of macOS, which the `libc` crate does not have.
@@ -207,7 +234,6 @@ mod acl {
         super::check(unsafe { acl_set_fd_np(fd.as_raw_fd(), acl.0, ACL_TYPE_EXTENDED) })
     }
 
-    /// Removes the entries that came from the parent. They could let others in.
     pub fn clear(fd: BorrowedFd) -> io::Result<()> {
         if get(fd).is_none() {
             return Ok(());

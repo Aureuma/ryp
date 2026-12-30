@@ -316,6 +316,11 @@ pub fn create_private_dir(parent: &Dir, name: &OsStr) -> io::Result<Dir> {
     .map(Dir::from_std_file)
 }
 
+/// Windows checks the right to delete against the directory too, which gives it.
+pub fn make_private(_file: &File) -> io::Result<()> {
+    Ok(())
+}
+
 /// Windows denies the access if the name belongs to something of another kind.
 fn taken(parent: &Dir, name: &OsStr, error: io::Error) -> io::Error {
     if error.kind() == io::ErrorKind::PermissionDenied && stamp_child(parent, name).is_ok() {

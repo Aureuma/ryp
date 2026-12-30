@@ -99,9 +99,10 @@ pub struct Original {
     path: PathBuf,
     /// What the name led to when the file was opened. This is a link if `--force` allowed that.
     named: Stamp,
-    /// The content that was read, and a handle to look at it again.
-    content: Stamp,
+    /// The content that was read, or `None` if it changed all the time, and a handle to look at it again.
+    content: Option<Stamp>,
     file: Option<File>,
+    can_block: bool,
 }
 
 impl Original {
@@ -109,11 +110,13 @@ impl Original {
         let context = || format!("Error reading '{}'", show(&path));
         let content = platform::settled_stamp(file).with_context(context)?;
         let named = stamp_path(&path).with_context(context)?;
+        let kind = platform::stamp_file(file).with_context(context)?.kind;
         let file = file.try_clone().with_context(context)?;
         Ok(Original {
             named,
             content,
             file: Some(file),
+            can_block: kind != Kind::File,
             path,
         })
     }
@@ -124,7 +127,7 @@ impl Original {
 
     /// Whether reading can wait for another program, as with a named pipe.
     pub fn can_block(&self) -> bool {
-        self.content.kind != Kind::File
+        self.can_block
     }
 
     /// Whether the content stayed the same until now. Closes the file, because a batch can be long.
@@ -132,7 +135,7 @@ impl Original {
         let file = self.file.take().expect("this is asked once");
         let now = platform::stamp_file(&file)
             .with_context(|| format!("Error reading '{}'", show(&self.path)))?;
-        Ok(now == self.content && (self.named.kind == Kind::Link || self.named == now))
+        Ok(Some(now) == self.content && (self.named.kind == Kind::Link || self.named == now))
     }
 
     /// Deletes the original once `output` is safely on the disk. If something else has the name now, or
