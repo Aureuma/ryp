@@ -5,5 +5,7 @@
   `rypt` and `rych` byte strings in the source belong to the format and are not leftovers of the
   old name. See `INTERNALS.md`.
 - Files in `tests/fixtures` came from the original program. Never regenerate them.
+- `benchmarks/HISTORY.md` only grows at the end. The `benchmark` workflow writes it and the part of
+  `README.md` between the `benchmarks` markers. Its commits do not raise the version.
 - Local checks: `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets -- -D warnings`,
   `cargo test --locked`.

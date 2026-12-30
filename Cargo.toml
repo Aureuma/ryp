@@ -28,6 +28,8 @@ windows-sys = { version = "0.101", features = ["Win32_System_Console"] }
 [dev-dependencies]
 hex-literal = "1"
 quickcheck = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 tempfile = "3"
 
 [build-dependencies]
@@ -36,6 +38,11 @@ protox = "0.10"
 
 [[bench]]
 name = "throughput"
+harness = false
+
+[[bench]]
+name = "history"
+path = "benches/history/main.rs"
 harness = false
 
 [profile.release]

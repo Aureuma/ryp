@@ -1,7 +1,7 @@
 # Releasing ryp
 
 The GitHub Release is the release. [`release.yml`](.github/workflows/release.yml) builds and
-publishes it when a version tag arrives. Homebrew then follows from the
+publishes it when a version tag arrives, if the tests and the benchmark pass. Homebrew then follows from the
 [tap](https://github.com/Aureuma/homebrew-ryp). ryp is not published on crates.io, and
 `publish = false` in `Cargo.toml` keeps it that way until the owner decides otherwise.
 
@@ -49,17 +49,18 @@ Each archive has one folder with the binary, `LICENSE`, `THIRD-PARTY-NOTICES.md`
    git push origin main
    ```
 
-4. Wait for `ci` to pass on that commit. To try the packages first, rehearse. A rehearsal builds
-   and tests every asset and publishes nothing:
+4. Wait for `ci` and `benchmark` to pass on that commit. `benchmark` then adds its own commit to
+   `main`. To try the packages first, rehearse. A rehearsal builds and tests every asset and checks
+   the speed. It adds a benchmark record, but publishes no release:
 
    ```sh
    gh workflow run release --ref main
    ```
 
-5. Tag that commit and push the tag:
+5. Tag the release commit, not the benchmark commit after it, and push the tag:
 
    ```sh
-   git tag -a vX.Y.0 -m "ryp vX.Y.0"
+   git tag -a vX.Y.0 -m "ryp vX.Y.0" COMMIT
    git push origin vX.Y.0
    ```
 
@@ -72,6 +73,26 @@ Each archive has one folder with the binary, `LICENSE`, `THIRD-PARTY-NOTICES.md`
    ```
 
 7. Update the formula in the tap by its README, and check `brew upgrade ryp`.
+
+## Benchmark check
+
+The `publish` job needs the `benchmark` job, so a slowdown stops the release before anything is public.
+
+- The job builds the baseline code (`BASELINE_REF` in
+  [`benchmark.yml`](.github/workflows/benchmark.yml)) and the release, and runs both in turns on the
+  same machine. It fails if the median of any metric is more than 20 % below the baseline code.
+- It does not judge by the stored numbers, because another machine can differ by more than 20 %
+  without any change in the code. [HISTORY.md](benchmarks/HISTORY.md) shows both comparisons.
+- After a failure, look at the record. If it looks like noise, rerun the failed jobs. If it is real, fix
+  it on `main` and use the next version.
+- To release a slowdown on purpose, run the workflow on the tag with a reason. The history keeps it:
+
+  ```sh
+  gh workflow run release --ref vX.Y.0 -f publish=true -f benchmark_override="REASON"
+  ```
+
+- After such a release, set `BASELINE_REF` to its tag. The next `benchmark` run on `main` measures it
+  and marks a new BASELINE.
 
 ## When something goes wrong
 

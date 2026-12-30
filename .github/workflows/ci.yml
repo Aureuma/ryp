@@ -70,3 +70,4 @@ jobs:
           echo "RYPT_ORIGINAL=$RUNNER_TEMP/$ORIGINAL/rypt" >> "$GITHUB_ENV"
       - run: cargo test --locked --release --test differential_tests -- --ignored
       - run: cargo bench --locked --bench throughput -- --smoke
+      - run: cargo bench --locked --bench history -- measure --quick

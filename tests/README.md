@@ -10,6 +10,7 @@ RYPT_ORIGINAL=/path/to/rypt cargo test --release --test differential_tests -- --
 |---|---|
 | unit tests in `src` | published vectors for the ciphers, hash and key derivation, secret sharing, option parsing, password prompts, key checksums |
 | `basic_tests.rs` | round trips with every kind of credential, small and multi-chunk |
+| `benchmark_record_tests.rs` | the benchmark history, and the check for slowdowns before a release |
 | `cli_tests.rs` | every command-line option |
 | `compat_tests.rs` | files made by rypt 0.8.0 (`fixtures`) decrypt |
 | `differential_tests.rs` | ryp and the rypt 0.8.0 binary decrypt each other's files |
@@ -25,10 +26,10 @@ settled here:
 | Note | Outcome |
 |---|---|
 | README: "TODO: build badges" | `ci` workflow and its badge |
-| README: PGP "slow (TODO: numbers)" | `benches/throughput.rs`, numbers in the README |
+| README: PGP "slow (TODO: numbers)" | `benches/throughput.rs`, latest numbers in the README |
 | README: "OpenSSL: too low-level; TODO", Keybase "TODO", archivers "TODO" | comparison in the README. GnuPG, OpenSSL and age are also measured. 7-Zip is not measured because it is an archiver, and Keybase because it needs an account |
 | `TODO.md`: "Unit Tests!" | unit tests in `src` |
-| `TODO.md`: "Add benchmarking" | `benches/throughput.rs`, with a short run in `ci` |
+| `TODO.md`: "Add benchmarking" | `benches`, run by the `benchmark` workflow, with a short run in `ci` |
 | `TODO.md`: "Make BasicUI more testable" | tested through the terminal overrides in `util.rs` and `TestUI` |
 | `TODO.md`: "Investigate why build-time deps like 'tar' are getting into release build" | the libsodium binding was replaced. Its build tools stay out of the binary |
 | `TODO.md`: "Use MUSL for wider linux support" | release binaries for Linux are static musl builds |

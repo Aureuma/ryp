@@ -1,14 +1,14 @@
 //! Times `ryp` and, when they are installed, age, GnuPG and OpenSSL on one incompressible file,
 //! checks every decrypted file, and prints a Markdown table.
 //!
-//! Options after `--`: `--size-mib N` (default 256), `--smoke` (4 MiB, one run).
+//! Options after `--`: `--size-mib N` (default 256), `--smoke` (4 MiB, one run), `--ryp PATH` to time
+//! another build of ryp, and `--table` to print only the table.
 
 use std::fs::{self, File};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-const RYP: &str = env!("CARGO_BIN_EXE_ryp");
 const MIB: usize = 1024 * 1024;
 
 struct Bench<'a> {
@@ -91,11 +91,17 @@ fn write_random(path: &Path, len: usize) {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let smoke = args.iter().any(|arg| arg == "--smoke");
-    let size_mib = args
-        .iter()
-        .position(|arg| arg == "--size-mib")
-        .map(|i| args[i + 1].parse().unwrap())
+    let table_only = args.iter().any(|arg| arg == "--table");
+    let value = |name: &str| {
+        let at = args.iter().position(|arg| arg == name)?;
+        Some(args[at + 1].as_str())
+    };
+    let size_mib = value("--size-mib")
+        .map(|size| size.parse().unwrap())
         .unwrap_or(if smoke { 4 } else { 256 });
+    let ryp = value("--ryp").unwrap_or(env!("CARGO_BIN_EXE_ryp"));
+    let ryp = fs::canonicalize(ryp).unwrap();
+    let ryp = ryp.to_str().unwrap();
 
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
@@ -108,17 +114,20 @@ fn main() {
     fs::write(dir.join("key"), "0123456789abcdef".repeat(4)).unwrap();
     fs::write(dir.join("password"), "benchmark passphrase\n").unwrap();
 
-    println!("{size_mib} MiB, best of {}\n", bench.runs);
+    if !table_only {
+        println!("{size_mib} MiB, best of {}\n", bench.runs);
+    }
     println!("| Tool | Version | Data authenticated | Encrypt, MiB/s | Decrypt, MiB/s |");
     println!("|---|---|---|--:|--:|");
 
-    let version = env!("CARGO_PKG_VERSION");
+    let about = stdout_of(ryp, "-V", dir).unwrap();
+    let version = about.lines().next().unwrap().trim_start_matches("ryp ");
     let encrypt = "-s --symmetric-key key input";
     let decrypt = "-d -s --symmetric-key key sealed";
-    bench.row("`ryp`", version, "yes", RYP, [encrypt, decrypt]);
-    if stdout_of(RYP, "-V", dir).is_some_and(|text| text.contains("AES256-GCM is supported")) {
+    bench.row("`ryp`", version, "yes", ryp, [encrypt, decrypt]);
+    if about.contains("AES256-GCM is supported") {
         let encrypt = "-s --fast --symmetric-key key input";
-        bench.row("`ryp --fast`", version, "yes", RYP, [encrypt, decrypt]);
+        bench.row("`ryp --fast`", version, "yes", ryp, [encrypt, decrypt]);
     }
 
     if let Some(version) = stdout_of("age", "--version", dir) {
@@ -167,9 +176,12 @@ fn main() {
         );
     }
 
+    if table_only {
+        return;
+    }
     write_random(&dir.join("input"), 1);
     let (encrypt, decrypt) = bench.best(
-        RYP,
+        ryp,
         "-s --password-file password input",
         "-d -s --password-file password sealed",
     );

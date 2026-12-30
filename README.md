@@ -146,24 +146,26 @@ used. ryp is for what age does not offer: thresholds, required combinations and 
 | [7-Zip](https://7-zip.org/7z.html) | Uses AES-256-CBC without authentication, and is an archiver, not a stream tool. |
 | [saltpack](https://saltpack.org) (Keybase) | A similar authenticated chunk format, made for messages between Keybase users. |
 
-Speed for one 256 MiB file with a key, best of three runs on an Apple M5 Ultra, December 2026:
+The [benchmarks](#benchmarks) time some of these tools next to ryp.
 
-| Tool | Version | Data authenticated | Encrypt, MiB/s | Decrypt, MiB/s |
-|---|---|---|--:|--:|
-| `ryp` | 0.9.0 | yes | 790 | 791 |
-| `ryp --fast` | 0.9.0 | yes | 7894 | 6703 |
-| `age` | v1.4.0 | yes | 1083 | 1074 |
-| `gpg -c` | 2.5.24 | at the end | 224 | 248 |
-| `openssl enc` | 4.1.1 | no | 1754 | 2363 |
+## Benchmarks
 
-`gpg` and `openssl` ran with a password, whose derivation is part of their time. In ryp each password
-adds about 40 ms on this machine. Measure your own with `cargo bench --bench throughput`.
+GitHub Actions times every change on `main`, every release and, once a week, the current code. Each
+number is the median of repeated runs of the `ryp` program with files in memory. Runners differ, so
+compare numbers only when the runner and its CPU are the same. [All runs](benchmarks/HISTORY.md) are
+kept, with more on how to read them.
+
+<!-- benchmarks:start -->
+No run is recorded yet.
+<!-- benchmarks:end -->
+
+`gpg` and `openssl` run with a password, whose derivation is part of their time.
 
 ## Development
 
 ```sh
 cargo test
-cargo bench --bench throughput
+cargo bench
 ```
 
 The pinned Rust version installs itself through [rustup](https://rustup.rs).
