@@ -866,7 +866,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "ryp"
-version = "0.10.4"
+version = "0.10.5"
 dependencies = [
  "anyhow",
  "getopts",

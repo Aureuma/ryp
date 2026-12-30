@@ -4,6 +4,7 @@
 //! `walk` lists a source directory, `encode` turns it into record bytes, `decode` parses record bytes
 //! into calls of a `TreeSink`, and `restore` is the sink that writes files.
 
+pub mod decode;
 pub mod name;
 pub mod records;
 
