@@ -13,6 +13,8 @@ How to read the numbers:
   if the runner and its CPU model are the same, and even then include the difference between machines.
 - A release stops if any metric is more than 20 % below the baseline code. That is a smoke alarm, not
   proof: a smaller slowdown passes, and noise can set it off.
+- The input is enwik9, or its first bytes for the smaller sizes. Records before the first
+  "BASELINE v0.10.0 on enwik9" used random data of up to 256 MiB instead, and speeds in MiB/s.
 - Files are in memory. "Files" metrics handle many files in one process, and "stream" metrics one
   input. The password metrics are mostly the deliberate cost of Argon2id.
 - The programs are built with `cargo build --release` for GNU Linux. The released Linux binaries use

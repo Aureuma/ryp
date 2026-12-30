@@ -43,16 +43,16 @@ Other ways:
 Encrypt a file with a password, then decrypt it:
 
 ```console
-$ ryp interview.mp4
+$ ryp enwik9
 Enter password:
 Confirm password:
 
-interview.mp4 -> interview.mp4.ryp (1/1)
-   100.0 %       1.46 GiB     310.18 MiB/s   ETA  0:00s
+enwik9 -> enwik9.ryp (1/1)
+   100.0 %     953.67 MiB     743.90 MiB/s   ETA  0:00s
 
 Remove original file(s)? [y/N]: n
 
-$ ryp -d interview.mp4.ryp
+$ ryp -d enwik9.ryp
 ```
 
 Use a key pair. Anyone with the `.pub` file can encrypt, only the private key decrypts:
@@ -109,58 +109,51 @@ used. ryp is for what age does not offer: thresholds, required combinations and 
 | [7-Zip](https://7-zip.org/7z.html) | Uses AES-256-CBC without authentication, and is an archiver, not a stream tool. |
 | [saltpack](https://saltpack.org) (Keybase) | A similar authenticated chunk format, made for messages between Keybase users. |
 
-The [benchmarks](#benchmarks) time some of these tools next to ryp.
-
 ## Benchmarks
 
-GitHub Actions times every change on `main`, every release and, once a week, the current code. Each
-number is the median of repeated runs of the `ryp` program with files in memory. Runners differ, so
-compare numbers only when the runner and its CPU are the same. [All runs](benchmarks/HISTORY.md) are
-kept, with more on how to read them.
+ryp moves data through a pipeline of three threads: one reads, one encrypts or decrypts, and one writes.
+They work on different chunks of about 1 MiB at the same time, so input and output do not hold up the
+cryptography. The chunks are encrypted in order by a single thread, so throughput depends on the speed of
+one core and does not grow with the number of cores. Six chunk buffers circulate, so memory does not grow
+with the file: encrypting 1 GB took 9 MB of memory.
 
-<!-- benchmarks:start -->
-As of 2026-12-30: ryp 0.10.0 on ubuntu-24.04-arm, Neoverse-N2, 4 cores.
+| Tool | Encrypt, MB/s | Decrypt, MB/s | What was timed | Hardware |
+|---|--:|--:|---|---|
+| ryp 0.10.1 | 796 | 802 | the program, enwik9 | Mac Studio, Apple M5 Ultra, 30 cores, 96 GB memory, measured locally on 2026-12-30 |
+| ryp 0.10.1 `--fast` | 8451 | 7862 | the program, enwik9 | Mac Studio, Apple M5 Ultra, 30 cores, 96 GB memory, measured locally on 2026-12-30 |
+| ryp 0.9.0 | 805 | 797 | the program, enwik9 | Mac Studio, Apple M5 Ultra, 30 cores, 96 GB memory, measured locally on 2026-12-30 |
+| ryp 0.9.0 `--fast` | 8500 | 7877 | the program, enwik9 | Mac Studio, Apple M5 Ultra, 30 cores, 96 GB memory, measured locally on 2026-12-30 |
+| age 1.4.0 [^age] | 2724 | 2817 | published: only its stream code, 16 MiB in memory | AMD Ryzen AI 9 HX 370 |
+| GnuPG 2.3.5, CFB (default of `gpg -c`) [^cfb] | 783 | 1300 | published: the program, 4 GiB from memory | AMD Ryzen 5800X |
+| GnuPG 2.3.5, OCB [^ocb] | 4200 | 3000 | published: the program, 4 GiB from memory | AMD Ryzen 5800X |
+| OpenSSL, AES-256-CTR without authentication [^openssl] | 9742 | | published: only the cipher, `openssl speed`, 16 KiB blocks | AMD EPYC 9655 |
 
-| Metric | Median | Against the v0.10.0 code, same run |
-|---|--:|--:|
-| Encrypt, 1 KiB files | 1278 files/s | +1.0 % |
-| Decrypt, 1 KiB files | 1309 files/s | -0.0 % |
-| Encrypt, 1 MiB files | 278 MiB/s | -0.6 % |
-| Decrypt, 1 MiB files | 282 MiB/s | -0.8 % |
-| Encrypt, 256 MiB stream | 441 MiB/s | -0.0 % |
-| Decrypt, 256 MiB stream | 441 MiB/s | -0.1 % |
-| Encrypt, 256 MiB stream, `--fast` | 2979 MiB/s | +1.4 % |
-| Decrypt, 256 MiB stream, `--fast` | 3044 MiB/s | +0.3 % |
-| Encrypt, 1 KiB stream, password | 6.8 runs/s | -1.4 % |
-| Decrypt, 1 KiB stream, password | 6.7 runs/s | -0.1 % |
-| Encrypt, 1 KiB files, public key | 1172 files/s | +0.7 % |
-| Decrypt, 1 KiB files, public key | 1201 files/s | +1.4 % |
-| Encrypt, 1 KiB files, 2 of 3 keys | 1262 files/s | +0.7 % |
-| Decrypt, 1 KiB files, 2 of 3 keys | 1301 files/s | +1.5 % |
+Only the ryp numbers were measured for this table. The others are figures that each project published,
+from its own tests on its own hardware, so the rows show the order of magnitude and are not a ranking.
 
-Other tools on the same machine, one 256 MiB file, best of three:
+- The ryp numbers are medians of 11 runs with a symmetric key, files in memory. The input is
+  [enwik9](https://mattmahoney.net/dc/textdata.html), the 1,000,000,000 byte file of the Large Text
+  Compression Benchmark. A password adds its key derivation once per file.
+- GitHub Actions times every change and stops a release that is much slower than before. Those numbers are
+  in the [benchmark history](benchmarks/HISTORY.md).
 
-| Tool | Version | Data authenticated | Encrypt, MiB/s | Decrypt, MiB/s |
-|---|---|---|--:|--:|
-| `ryp` | 0.10.0 | yes | 441 | 441 |
-| `ryp --fast` | 0.10.0 | yes | 2970 | 2938 |
-| `age` | 1.1.1 | yes | 558 | 509 |
-| `gpg -c` | 2.4.4 | at the end | 478 | 570 |
-| `openssl enc` | 3.0.13 | no | 1219 | 1111 |
-<!-- benchmarks:end -->
-
-`gpg` and `openssl` run with a password, whose derivation is part of their time.
+[^age]: Benchmark in [pull request 753](https://github.com/FiloSottile/age/pull/753), released in 1.4.0.
+[^cfb]: Message of [commit ab177eed](https://github.com/gpg/gnupg/commit/ab177eed514f7f3432d78e7e6521ad24cc0f4762).
+[^ocb]: Messages of [commit 99e2c178](https://github.com/gpg/gnupg/commit/99e2c178c73cb6b82836b056ac658d8964fa7bc9)
+    for encryption and [commit ab177eed](https://github.com/gpg/gnupg/commit/ab177eed514f7f3432d78e7e6521ad24cc0f4762) for decryption.
+[^openssl]: Baseline in [pull request 30755](https://github.com/openssl/openssl/pull/30755), which adds a faster
+    path for processors with AVX-512.
 
 ## Development
 
 ```sh
-cargo test
-cargo bench
+cargo test --workspace
 ```
 
 The pinned Rust version installs itself through [rustup](https://rustup.rs).
 [tests/README.md](tests/README.md) says what is tested, [RELEASE.md](RELEASE.md) how a release is made,
-and [CHANGELOG.md](CHANGELOG.md) what changed.
+and [CHANGELOG.md](CHANGELOG.md) what changed. The benchmark is in [benches](benches/main.rs). Its input is
+too large for this repository, and `cargo bench -p ryp-bench -- fetch` downloads it to `target`.
 
 The code starts from rypt commit
 [`6cfe9ad1908f3563d2af954fd952c2f906cae8e8`](https://github.com/ashtuchkin/rypt/tree/6cfe9ad1908f3563d2af954fd952c2f906cae8e8)

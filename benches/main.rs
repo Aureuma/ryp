@@ -1,15 +1,15 @@
 //! Benchmarks the `ryp` program, keeps `benchmarks/HISTORY.md`, and checks releases for slowdowns.
-//! `.github/workflows/benchmark.yml` runs it. Options after `--`:
+//! Run as `cargo bench -p ryp-bench -- COMMAND`. Paths are relative to the repository.
 //!
-//! - `measure [--subject DIR] [--baseline DIR --baseline-ref REF] [--out FILE] [--quick]`, with
-//!   `--runner LABEL`, `--url URL` and `--other-tools FILE` for the record. The directories are
-//!   checkouts with a release build. Both programs take turns in every round.
-//! - `record --results FILE --history FILE --readme FILE [--override REASON]`
+//! - `fetch` downloads the input, see `enwik9.rs`.
+//! - `measure --subject DIR [--baseline DIR --baseline-ref REF] [--runner LABEL] [--url URL]
+//!   [--out FILE]` times one or two checkouts that have a release build. Two programs take turns.
+//! - `record --results FILE --history FILE [--override REASON]` adds a record.
 //! - `gate --results FILE [--override REASON] [--warn]` fails after a slowdown.
+//! - `readme --results FILE` puts both programs in the table of the README.
 
-mod record;
-
-use record::{Metric, Run};
+use ryp_bench::enwik9;
+use ryp_bench::record::{Metric, Run};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -18,6 +18,8 @@ use std::time::Instant;
 
 const KIB: usize = 1024;
 const MIB: usize = 1024 * KIB;
+/// One more round warms up and is dropped.
+const ROUNDS: usize = 11;
 
 struct Args(Vec<String>);
 
@@ -70,14 +72,14 @@ const CASES: [Case; 7] = [
         decrypt: "--symmetric-key ../key",
     },
     Case {
-        name: "256 MiB stream",
-        shape: Shape::Stream(256 * MIB),
+        name: "enwik9 stream",
+        shape: Shape::Stream(enwik9::SIZE),
         encrypt: "--symmetric-key ../key",
         decrypt: "--symmetric-key ../key",
     },
     Case {
-        name: "256 MiB stream, `--fast`",
-        shape: Shape::Stream(256 * MIB),
+        name: "enwik9 stream `--fast`",
+        shape: Shape::Stream(enwik9::SIZE),
         encrypt: "--fast --symmetric-key ../key",
         decrypt: "--symmetric-key ../key",
     },
@@ -112,21 +114,8 @@ fn stdout_of(program: impl AsRef<Path>, args: &[&str], dir: &Path) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_string()
 }
 
-fn random_bytes(len: usize) -> Vec<u8> {
-    let mut state = 0x9e37_79b9_7f4a_7c15u64;
-    let mut data = Vec::with_capacity(len + 8);
-    while data.len() < len {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        data.extend_from_slice(&state.to_le_bytes());
-    }
-    data.truncate(len);
-    data
-}
-
 /// Runs the program in `dir`. Returns the seconds from start to exit.
-fn timed(ryp: &Path, args: &str, files: &[String], dir: &Path, pipe: Option<[&str; 2]>) -> f64 {
+fn timed(ryp: &Path, args: &str, files: &[String], dir: &Path, pipe: Option<[&Path; 2]>) -> f64 {
     let mut command = Command::new(ryp);
     command
         .args(args.split(' '))
@@ -135,8 +124,8 @@ fn timed(ryp: &Path, args: &str, files: &[String], dir: &Path, pipe: Option<[&st
         .stdin(Stdio::null());
     if let Some([input, output]) = pipe {
         command
-            .stdin(File::open(dir.join(input)).unwrap())
-            .stdout(File::create(dir.join(output)).unwrap());
+            .stdin(File::open(input).unwrap())
+            .stdout(File::create(output).unwrap());
     }
     let start = Instant::now();
     let output = command.output().unwrap();
@@ -151,7 +140,7 @@ fn timed(ryp: &Path, args: &str, files: &[String], dir: &Path, pipe: Option<[&st
 }
 
 /// Encrypts and decrypts once, checks the result, and returns both times in seconds.
-fn round_trip(ryp: &Path, case: &Case, shape: Shape, dir: &Path, data: &[u8]) -> [f64; 2] {
+fn round_trip(ryp: &Path, case: &Case, dir: &Path, data: &[u8]) -> [f64; 2] {
     let Case {
         encrypt, decrypt, ..
     } = case;
@@ -164,15 +153,21 @@ fn round_trip(ryp: &Path, case: &Case, shape: Shape, dir: &Path, data: &[u8]) ->
             ryp.display()
         );
     };
-    let times = match shape {
+    let times = match case.shape {
         Shape::Stream(size) => {
-            fs::write(work.join("plain"), &data[..size]).unwrap();
+            let [plain, sealed, opened] = ["plain", "sealed", "opened"].map(|name| work.join(name));
+            let plain = if size == data.len() {
+                fs::canonicalize(enwik9::PATH).unwrap()
+            } else {
+                fs::write(&plain, &data[..size]).unwrap();
+                plain
+            };
             let args = format!("-q -s {encrypt}");
-            let sealed = timed(ryp, &args, &[], &work, Some(["plain", "sealed"]));
+            let encrypted = timed(ryp, &args, &[], &work, Some([&plain, &sealed]));
             let args = format!("-q -d -s {decrypt}");
-            let opened = timed(ryp, &args, &[], &work, Some(["sealed", "opened"]));
-            check(work.join("opened"), &data[..size]);
-            [sealed, opened]
+            let decrypted = timed(ryp, &args, &[], &work, Some([&sealed, &opened]));
+            check(opened, &data[..size]);
+            [encrypted, decrypted]
         }
         Shape::Files(count, size) => {
             let part = |i: usize| &data[i * size..][..size];
@@ -196,20 +191,32 @@ fn round_trip(ryp: &Path, case: &Case, shape: Shape, dir: &Path, data: &[u8]) ->
     times
 }
 
-fn cpu_model() -> String {
+/// The hardware as the system reports it.
+fn machine() -> String {
+    let here = Path::new(".");
+    let cores = std::thread::available_parallelism().unwrap();
     if cfg!(target_os = "macos") {
-        return stdout_of(
-            "sysctl",
-            &["-n", "machdep.cpu.brand_string"],
-            Path::new("."),
-        );
+        let sysctl = |name: &str| stdout_of("sysctl", &["-n", name], here);
+        let hardware = stdout_of("system_profiler", &["SPHardwareDataType"], here);
+        let field = |name: &str| {
+            let line = hardware
+                .lines()
+                .find_map(|line| line.trim().strip_prefix(name));
+            line.unwrap_or_else(|| panic!("no {name}"))
+                .trim()
+                .to_string()
+        };
+        let model = field("Model Name:");
+        let cpu = sysctl("machdep.cpu.brand_string");
+        let gib = sysctl("hw.memsize").parse::<u64>().unwrap() >> 30;
+        return format!("{model}, {cpu}, {cores} cores, {gib} GB memory");
     }
-    stdout_of("lscpu", &[], Path::new("."))
+    let lscpu = stdout_of("lscpu", &[], here);
+    let cpu = lscpu
         .lines()
         .find_map(|line| line.strip_prefix("Model name:"))
-        .expect("lscpu names no CPU model")
-        .trim()
-        .to_string()
+        .expect("lscpu names no CPU model");
+    format!("{}, {cores} cores", cpu.trim())
 }
 
 fn locked_version(lock: &str, package: &str) -> String {
@@ -220,19 +227,13 @@ fn locked_version(lock: &str, package: &str) -> String {
 }
 
 fn measure(args: &Args) {
-    let quick = args.has("--quick");
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let subject = args
-        .get("--subject")
-        .map_or(root.into(), |dir| root.join(dir));
-    let program = |checkout: &Path| checkout.join("target/release/ryp");
-    let mut programs = vec![match args.get("--subject") {
-        Some(_) => program(&subject),
-        None => env!("CARGO_BIN_EXE_ryp").into(),
-    }];
-    if let Some(dir) = args.get("--baseline") {
-        programs.push(program(&root.join(dir)));
+    let checkout = |name: &str| fs::canonicalize(args.need(name)).unwrap();
+    let subject = checkout("--subject");
+    let mut programs = vec![subject.join("target/release/ryp")];
+    if args.has("--baseline") {
+        programs.push(checkout("--baseline").join("target/release/ryp"));
     }
+    let data = enwik9::load();
 
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
@@ -246,36 +247,23 @@ fn measure(args: &Args) {
     .unwrap();
     fs::write(dir.join("password"), "benchmark passphrase\n").unwrap();
     stdout_of(&programs[0], &["-q", "-g", "id"], dir);
-    let data = random_bytes(256 * MIB);
 
-    // The first round warms up and is dropped.
-    let rounds = if quick { 1 } else { 15 };
-    let skipped = usize::from(!quick);
     let mut metrics = Vec::new();
     for case in &CASES {
-        let (shape, work, unit) = match case.shape {
-            Shape::Files(count, size) => {
-                let count = if quick { 4 } else { count };
-                let shape = Shape::Files(count, size);
-                if size == MIB {
-                    (shape, count as f64, "MiB/s")
-                } else {
-                    (shape, count as f64, "files/s")
-                }
-            }
-            Shape::Stream(size) if size >= MIB => {
-                let size = if quick { 4 * MIB } else { size };
-                (Shape::Stream(size), (size / MIB) as f64, "MiB/s")
-            }
-            shape => (shape, 1.0, "runs/s"),
+        let megabytes = |bytes: usize| bytes as f64 / 1e6;
+        let (work, unit) = match case.shape {
+            Shape::Files(count, MIB) => (megabytes(count * MIB), "MB/s"),
+            Shape::Files(count, _) => (count as f64, "files/s"),
+            Shape::Stream(enwik9::SIZE) => (megabytes(enwik9::SIZE), "MB/s"),
+            Shape::Stream(_) => (1.0, "runs/s"),
         };
         // Rates by direction, then by program.
         let mut rates = [[vec![], vec![]], [vec![], vec![]]];
-        for round in 0..rounds + skipped {
+        for round in 0..=ROUNDS {
             for turn in 0..programs.len() {
                 let who = (round + turn) % programs.len();
-                let times = round_trip(&programs[who], case, shape, dir, &data);
-                if round >= skipped {
+                let times = round_trip(&programs[who], case, dir, &data);
+                if round > 0 {
                     for (direction, seconds) in times.into_iter().enumerate() {
                         rates[direction][who].push(work / seconds);
                     }
@@ -299,7 +287,11 @@ fn measure(args: &Args) {
     let lock = fs::read_to_string(subject.join("Cargo.lock"))
         .unwrap()
         .replace("\r\n", "\n");
-    let cores = std::thread::available_parallelism().unwrap();
+    let baseline_version = programs.get(1).map_or(String::new(), |program| {
+        let about = stdout_of(program, &["-V"], dir);
+        about.lines().next().unwrap().replace("ryp ", "")
+    });
+    let machine = machine();
     let run = Run {
         date: stdout_of("date", &["-u", "+%Y-%m-%d %H:%M"], dir),
         version: version.into(),
@@ -310,19 +302,14 @@ fn measure(args: &Args) {
             locked_version(&lock, "libsodium-sys-stable"),
             locked_version(&lock, "prost"),
         ],
-        runner: format!(
-            "{}, {}, {cores} cores",
-            args.get("--runner").unwrap_or("local"),
-            cpu_model()
-        ),
+        runner: args
+            .get("--runner")
+            .map_or(machine.clone(), |label| format!("{label}, {machine}")),
         url: args.get("--url").unwrap_or("local").into(),
-        rounds,
+        rounds: ROUNDS,
         baseline_ref: args.get("--baseline-ref").unwrap_or("none").into(),
+        baseline_version,
         metrics,
-        other_tools: args
-            .get("--other-tools")
-            .map(|path| fs::read_to_string(path).unwrap())
-            .unwrap_or_default(),
     };
     println!("{}", run.record("", ""));
     if let Some(path) = args.get("--out") {
@@ -336,17 +323,18 @@ fn load(args: &Args) -> Run {
 
 /// Only ever adds to the end of the history.
 fn record(args: &Args) {
-    let run = load(args);
     let path = args.need("--history");
-    let section = run.record(
+    let section = load(args).record(
         &fs::read_to_string(path).unwrap(),
         args.get("--override").unwrap_or_default(),
     );
-    let readme = args.need("--readme");
-    let updated = run.update_readme(&fs::read_to_string(readme).unwrap());
     let mut history = OpenOptions::new().append(true).open(path).unwrap();
     history.write_all(section.as_bytes()).unwrap();
-    fs::write(readme, updated).unwrap();
+}
+
+fn readme(args: &Args) {
+    let updated = load(args).update_readme(&fs::read_to_string("README.md").unwrap());
+    fs::write("README.md", updated).unwrap();
 }
 
 fn gate(args: &Args) {
@@ -368,6 +356,7 @@ fn gate(args: &Args) {
 }
 
 fn main() {
+    std::env::set_current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("..")).unwrap();
     let args = Args(
         std::env::args()
             .skip(1)
@@ -375,8 +364,14 @@ fn main() {
             .collect(),
     );
     match args.0.first().map(String::as_str) {
+        Some("fetch") => enwik9::fetch(),
+        Some("measure") => measure(&args),
         Some("record") => record(&args),
         Some("gate") => gate(&args),
-        _ => measure(&args),
+        Some("readme") => readme(&args),
+        _ => {
+            eprintln!("Commands: fetch, measure, record, gate, readme. See benches/main.rs.");
+            exit(2);
+        }
     }
 }

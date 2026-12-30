@@ -10,8 +10,8 @@ publishes it when a version tag arrives, if the tests and the benchmark pass. Ho
 - The only version source is `version` in `Cargo.toml`. `Cargo.lock` follows from any cargo
   command. `ryp --version`, the asset names and the tag check all derive from it.
 - Every commit raises `PATCH`. A release raises `MINOR` and sets `PATCH` to 0.
-- Only `vX.Y.0` is tagged, with an annotated tag. The exception is a fix for a broken release, see
-  below.
+- Only `vX.Y.0` is tagged, with an annotated tag. The exceptions are a fix for a broken release, see
+  below, and a patch release that the owner asks for.
 - Existing tags never move and are never reused. `v0.8.0` belongs to the original rypt.
 
 ## Assets
@@ -40,16 +40,29 @@ Each archive has one folder with the binary, `LICENSE`, `THIRD-PARTY-NOTICES.md`
    `## [vX.Y.0] - YYYY-MM-DD` (UTC) at the top of `CHANGELOG.md`. The text of this entry becomes
    the release notes. If the linked libraries changed, update `THIRD-PARTY-NOTICES.md`.
 
-3. Check locally, then commit only this and push:
+3. Measure the release and the previous one on the maintainer's Mac, and put the numbers in the table of
+   the README. Keep `TMPDIR` on a RAM disk with 4 GB of free space, so the SSD does not count:
+
+   ```sh
+   cargo bench -p ryp-bench -- fetch
+   cargo build --locked --release
+   git clone --branch vPREVIOUS . target/benchmark/previous
+   (cd target/benchmark/previous && cargo build --locked --release)
+   cargo bench -p ryp-bench -- measure --subject . --baseline target/benchmark/previous \
+     --baseline-ref vPREVIOUS --out target/benchmark/local.json
+   cargo bench -p ryp-bench -- readme --results target/benchmark/local.json
+   ```
+
+4. Check locally, then commit only this and push:
 
    ```sh
    cargo fmt --all -- --check
-   cargo clippy --locked --all-targets -- -D warnings
-   cargo test --locked
+   cargo clippy --locked --workspace --all-targets -- -D warnings
+   cargo test --locked --workspace
    git push origin main
    ```
 
-4. Wait for `ci` and `benchmark` to pass on that commit. `benchmark` then adds its own commit to
+5. Wait for `ci` and `benchmark` to pass on that commit. `benchmark` then adds its own commit to
    `main`. To try the packages first, rehearse. A rehearsal builds and tests every asset and checks
    the speed. It adds a benchmark record, but publishes no release:
 
@@ -57,14 +70,14 @@ Each archive has one folder with the binary, `LICENSE`, `THIRD-PARTY-NOTICES.md`
    gh workflow run release --ref main
    ```
 
-5. Tag the release commit, not the benchmark commit after it, and push the tag:
+6. Tag the release commit, not the benchmark commit after it, and push the tag:
 
    ```sh
    git tag -a vX.Y.0 -m "ryp vX.Y.0" COMMIT
    git push origin vX.Y.0
    ```
 
-6. When the `release` run is done, check the result:
+7. When the `release` run is done, check the result:
 
    ```sh
    gh release view vX.Y.0
@@ -72,7 +85,13 @@ Each archive has one folder with the binary, `LICENSE`, `THIRD-PARTY-NOTICES.md`
    shasum -a 256 -c checksums.txt
    ```
 
-7. Update the formula in the tap by its README, and check `brew upgrade ryp`.
+8. The `tap` job then points the Homebrew formula to the release. Check it with
+   `brew update && brew upgrade ryp`.
+
+The `tap` job needs the secret `HOMEBREW_TAP_TOKEN` in this repository: a fine-grained personal access
+token for `Aureuma/homebrew-ryp` only, with read and write access to its contents. Without it, or when it
+has expired, the job fails after the release is out. Set the secret and rerun the failed job, or update the
+formula by hand as the README of the tap says.
 
 ## Benchmark check
 

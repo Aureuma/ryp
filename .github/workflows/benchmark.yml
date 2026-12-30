@@ -1,7 +1,7 @@
 name: benchmark
 
-# Times ryp against the baseline code on one machine, adds a record to benchmarks/HISTORY.md, and
-# updates the README. The release workflow calls it with `gate` and publishes only if it passes.
+# Times ryp against the baseline code on one machine and adds a record to benchmarks/HISTORY.md. The
+# release workflow calls it with `gate` and publishes only if it passes.
 on:
   push:
     branches: [main]
@@ -59,7 +59,7 @@ jobs:
           git show FETCH_HEAD:benchmarks/HISTORY.md > "$RUNNER_TEMP/history.md"
           ref=${REF:-$GITHUB_SHA}
           compare=true
-          if [ "$GATE" != true ] && ! grep -q "^## .*, BASELINE $BASELINE_REF\$" "$RUNNER_TEMP/history.md"; then
+          if [ "$GATE" != true ] && ! grep -q "^## .*, BASELINE $BASELINE_REF on enwik9\$" "$RUNNER_TEMP/history.md"; then
             echo "No BASELINE record for $BASELINE_REF yet, so this run measures it."
             ref=$BASELINE_REF
             compare=false
@@ -72,31 +72,33 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.choose.outputs.ref }}
-          path: work/subject
+          path: target/benchmark/subject
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.BASELINE_REF }}
-          path: work/baseline
+          path: target/benchmark/baseline
           persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/benchmark/enwik9
+          key: enwik9-159b8535
       - name: Build
         run: |
-          for dir in work/subject work/baseline; do
-            (cd "$dir" && rustup toolchain install && cargo build --locked --release)
+          for dir in subject baseline; do
+            (cd "target/benchmark/$dir" && rustup toolchain install && cargo build --locked --release)
           done
           rustup toolchain install
-          cargo bench --locked --no-run
-          sudo apt-get update && sudo apt-get install -y age
+          cargo bench --locked -p ryp-bench -- fetch
       # Files are in memory, so the disk of the runner does not count.
       - name: Measure
         run: |
-          mkdir results
-          cargo bench --locked --bench throughput -- --table --ryp work/subject/target/release/ryp > results/other-tools.md
+          mkdir target/benchmark/results
           compare=()
-          [ "$COMPARE" = false ] || compare=(--baseline work/baseline)
-          cargo bench --locked --bench history -- measure --subject work/subject "${compare[@]}" \
+          [ "$COMPARE" = false ] || compare=(--baseline target/benchmark/baseline)
+          cargo bench --locked -p ryp-bench -- measure --subject target/benchmark/subject "${compare[@]}" \
             --baseline-ref "$BASELINE_REF" --runner "$RUNNER_LABEL" --url "$RUN_URL" \
-            --other-tools results/other-tools.md --out results/results.json | tee results/record.md
+            --out target/benchmark/results/results.json | tee target/benchmark/results/record.md
         env:
           TMPDIR: /dev/shm
           COMPARE: ${{ steps.choose.outputs.compare }}
@@ -104,27 +106,27 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: benchmark-results
-          path: results
+          path: target/benchmark/results
           if-no-files-found: error
           overwrite: true
       # The write token exists on the machine only from here on.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
-          path: work/main
+          path: target/benchmark/main
       - name: Add the record to main
         run: |
-          main=work/main
+          main=target/benchmark/main
           git -C "$main" config user.name 'github-actions[bot]'
           git -C "$main" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           for attempt in 1 2 3; do
             git -C "$main" fetch origin main
             git -C "$main" reset --hard FETCH_HEAD
             cp "$main/benchmarks/HISTORY.md" "$RUNNER_TEMP/before.md"
-            cargo bench --locked --bench history -- record --results results/results.json \
-              --history "$main/benchmarks/HISTORY.md" --readme "$main/README.md" --override "$OVERRIDE"
+            cargo bench --locked -p ryp-bench -- record --results target/benchmark/results/results.json \
+              --history "$main/benchmarks/HISTORY.md" --override "$OVERRIDE"
             head -c "$(stat -c %s "$RUNNER_TEMP/before.md")" "$main/benchmarks/HISTORY.md" | cmp - "$RUNNER_TEMP/before.md"
-            git -C "$main" commit -m "Record benchmark run $GITHUB_RUN_ID" -- benchmarks/HISTORY.md README.md
+            git -C "$main" commit -m "Record benchmark run $GITHUB_RUN_ID" -- benchmarks/HISTORY.md
             git -C "$main" push origin HEAD:main && exit 0
             echo "main moved during attempt $attempt"
           done
@@ -136,7 +138,8 @@ jobs:
         run: |
           warn=(--warn)
           [ "$GATE" != true ] || warn=()
-          cargo bench --locked --bench history -- gate --results results/results.json --override "$OVERRIDE" "${warn[@]}"
+          cargo bench --locked -p ryp-bench -- gate --results target/benchmark/results/results.json \
+            --override "$OVERRIDE" "${warn[@]}"
         env:
           GATE: ${{ inputs.gate }}
           OVERRIDE: ${{ inputs.override }}

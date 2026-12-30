@@ -1,5 +1,24 @@
 # Changelog
 
+## [v0.10.1] - 2026-12-30
+
+The program, its options and the file format are the same as in v0.10.0.
+
+### Added
+
+- Added a benchmark on the standard file enwik9. GitHub Actions runs it for every change, keeps every
+  result in `benchmarks/HISTORY.md`, and stops a release that is much slower than v0.10.0.
+
+### Changed
+
+- Changed the benchmark table in the README. The numbers of ryp are measured on one named Mac, and those of
+  other tools are the figures that their projects published, with sources.
+- Each release now updates the Homebrew formula by itself.
+
+### Removed
+
+- Removed the sections on security and on files from rypt from the README.
+
 ## [v0.10.0] - 2026-12-30
 
 The commands, options and file format are the same as in v0.9.0.
