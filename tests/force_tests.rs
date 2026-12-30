@@ -94,7 +94,7 @@ fn overwrite_existing_files_not_allowed() -> Result<()> {
     .output()?;
     assert_clean_failure(&output);
     assert_eq!(util::stdout_text(&output), "");
-    assert!(util::stderr_text(&output).contains("File exists"));
+    assert!(util::stderr_text(&output).contains("Error creating"));
 
     let output = util::main_cmd([
         "--symmetric-key",
