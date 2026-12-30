@@ -5,7 +5,8 @@ use anyhow::{bail, ensure};
 use getopts::Matches;
 
 use crate::cli::{CryptDirection, DEFAULT_FILE_SUFFIX, LEGACY_FILE_SUFFIX};
-use crate::io_streams::{InputOutputStream, InputStream, OutputStream};
+use crate::commands::{Destination, Job, Source};
+use crate::io_streams::{InputStream, OutputStream};
 use crate::{ReaderFactory, WriterFactory};
 
 pub(super) fn get_input_output_streams(
@@ -14,7 +15,7 @@ pub(super) fn get_input_output_streams(
     force: bool,
     open_stdin: ReaderFactory,
     open_stdout: WriterFactory,
-) -> anyhow::Result<Vec<InputOutputStream>> {
+) -> anyhow::Result<Vec<Job>> {
     if let Some(suffix) = matches.opt_str("S") {
         let suffix = suffix.strip_prefix('.').unwrap_or(&suffix);
         ensure!(!suffix.is_empty(), "suffix can't be empty");
@@ -34,9 +35,10 @@ pub(super) fn get_input_output_streams(
             Some(path) => InputStream::FileStream { path: path.into() },
         };
 
-        let output = Ok(OutputStream::Stdout { open_stdout });
-
-        Ok(vec![InputOutputStream { input, output }])
+        Ok(vec![Job {
+            source: Source::Bytes(input),
+            destination: Ok(Destination::Stdout(OutputStream::Stdout { open_stdout })),
+        }])
     } else {
         // Regular "file" mode.
         if matches.free.iter().any(|s| s.trim() == "-") {
@@ -47,7 +49,7 @@ pub(super) fn get_input_output_streams(
 
         let extensions = get_encrypted_file_extensions(matches);
 
-        let io_streams: Vec<InputOutputStream> = matches
+        let io_streams: Vec<Job> = matches
             .free
             .iter()
             .map(|input_path| {
@@ -56,11 +58,14 @@ pub(super) fn get_input_output_streams(
                     CryptDirection::Encrypt => add_extension(&input_path, &extensions, force),
                     CryptDirection::Decrypt => remove_extension(&input_path, &extensions),
                 };
-                InputOutputStream {
-                    input: InputStream::File { path: input_path },
-                    output: output_path.map(|path| OutputStream::File {
-                        path,
-                        private: false,
+                Job {
+                    source: Source::Bytes(InputStream::File { path: input_path }),
+                    destination: output_path.map(|path| match crypt_direction {
+                        CryptDirection::Encrypt => Destination::Encrypted { path },
+                        CryptDirection::Decrypt => Destination::Decrypted {
+                            path,
+                            explicit: false,
+                        },
                     }),
                 }
             })

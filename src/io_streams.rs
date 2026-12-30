@@ -24,7 +24,7 @@ impl InputStream {
 
     // Open the file/stream and return corresponding Reader stream, plus file size if available.
     // Note, this consumes the InputStream due to Reader in Stdin variant not being cloneable.
-    pub fn open(self, force: bool) -> anyhow::Result<(Reader, Option<usize>)> {
+    pub fn open(self, force: bool) -> anyhow::Result<(Reader, Option<u64>)> {
         fn open_file(path: &Path) -> anyhow::Result<(Reader, Metadata)> {
             let file = OpenOptions::new()
                 .read(true)
@@ -58,13 +58,13 @@ impl InputStream {
                     );
                 }
 
-                Ok((stream, Some(metadata.len() as usize)))
+                Ok((stream, Some(metadata.len())))
             }
             InputStream::FileStream { path } => {
                 let (stream, metadata) = open_file(&path)?;
 
                 // NOTE: File-like streams report their file size as 0; we return None instead.
-                let filesize = Some(metadata.len() as usize).filter(|&len| len > 0);
+                let filesize = Some(metadata.len()).filter(|&len| len > 0);
                 Ok((stream, filesize))
             }
             InputStream::Stdin { open_stdin } => {
@@ -79,7 +79,7 @@ impl InputStream {
         force: bool,
     ) -> anyhow::Result<(
         Reader,
-        Option<usize>,
+        Option<u64>,
         Option<impl FnOnce() -> anyhow::Result<()>>,
     )> {
         let cleanup_cb_opt = match &self {
@@ -204,10 +204,4 @@ impl std::fmt::Debug for OutputStream {
             OutputStream::Stdout { .. } => write!(f, "OutputStream::Stdout"),
         }
     }
-}
-
-#[derive(Debug)]
-pub struct InputOutputStream {
-    pub input: InputStream,
-    pub output: anyhow::Result<OutputStream>,
 }

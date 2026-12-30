@@ -5,10 +5,10 @@ use crate::cli::credentials::{get_decrypt_credentials, get_encrypt_credential};
 use crate::cli::io_streams::get_input_output_streams;
 use crate::cli::key_management::get_keypair_streams;
 use crate::commands::{
-    Command, CryptDirectionOpts, CryptOptions, DecryptOptions, EncryptOptions,
-    GenerateKeyPairOptions, InputCleanupPolicy,
+    Command, CryptDirectionOpts, CryptOptions, DecryptOptions, Destination, EncryptOptions,
+    GenerateKeyPairOptions, InputCleanupPolicy, Job, Source,
 };
-use crate::io_streams::{InputOutputStream, InputStream, OutputStream};
+use crate::io_streams::{InputStream, OutputStream};
 use crate::ui::UI;
 use crate::{ReaderFactory, WriterFactory};
 use std::ffi::OsStr;
@@ -124,6 +124,7 @@ pub fn parse_command_line(
                 CryptOptions {
                     input_cleanup_policy,
                     force,
+                    interactive: false,
                 },
                 match crypt_direction {
                     CryptDirection::Encrypt => CryptDirectionOpts::Encrypt(EncryptOptions {
@@ -159,7 +160,7 @@ pub fn parse_command_line(
 fn check_and_adjust_ui_verbosity(
     ui: &mut dyn UI,
     verbosity: i32,
-    streams: &[InputOutputStream],
+    streams: &[Job],
     crypt_direction: CryptDirection,
     force: bool,
     stdin_is_tty: bool,
@@ -172,11 +173,11 @@ fn check_and_adjust_ui_verbosity(
     let mut stdout_is_binary = false;
 
     if streams.len() == 1 {
-        if let InputStream::Stdin { .. } = streams[0].input {
+        if let Source::Bytes(InputStream::Stdin { .. }) = streams[0].source {
             stdin_is_data = true;
             stdin_is_binary = crypt_direction == CryptDirection::Decrypt;
         }
-        if let Ok(OutputStream::Stdout { .. }) = streams[0].output {
+        if let Ok(Destination::Stdout(_)) = streams[0].destination {
             stdout_is_data = true;
             stdout_is_binary = crypt_direction == CryptDirection::Encrypt;
         }
