@@ -5,6 +5,7 @@
 //! into calls of a `TreeSink`, and `restore` is the sink that writes files.
 
 pub mod decode;
+pub mod encode;
 pub mod name;
 pub mod policy;
 mod pool;
