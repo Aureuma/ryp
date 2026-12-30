@@ -26,8 +26,9 @@ use crate::tree::{Discard, LIMITS, TreeSink, TreeStats};
 use crate::ui::UI;
 use crate::{Reader, Writer, cancel};
 
-/// More do not help with the locks of the filesystems, and fewer lose on many small files.
-const WORKERS: usize = 4;
+/// INTERNALS.md has the measurements behind both numbers.
+const ENCRYPT_WORKERS: usize = 4;
+const RESTORE_WORKERS: usize = if cfg!(target_os = "macos") { 4 } else { 0 };
 
 /// A regular file that may be deleted after its job has succeeded.
 struct Removable {
@@ -433,7 +434,7 @@ impl Runner<'_> {
         drop(target);
         let mut output = Output::stage(path, archive, Publish::NoReplace)?;
         let walker = Walker::new(root, path, LIMITS, Some(stage_parent))?;
-        let (reader, encoded) = TreeReader::new(walker, Policy::new(WORKERS))?;
+        let (reader, encoded) = TreeReader::new(walker, Policy::new(ENCRYPT_WORKERS))?;
 
         let (header, codec, chunk_size) = encrypt_header(opts, PayloadKind::DirectoryV1)?;
         let mut writer = output.writer()?;
@@ -589,7 +590,7 @@ impl Runner<'_> {
             cancel::listen();
         }
         let stage = StagedTree::create(target)?;
-        let sink = RestoreSink::new(stage.root()?, Policy::new(WORKERS));
+        let sink = RestoreSink::new(stage.root()?, Policy::new(RESTORE_WORKERS));
         let converted = convert_stream(
             header.codec,
             input,

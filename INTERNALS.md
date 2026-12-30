@@ -174,9 +174,23 @@ never replaces anything.
 
 One thread lists directories and up to four workers open and read the files up to 256 KiB, while a larger
 file is read by the thread that assembles the records. Records are assembled in archive order, so the number
-of workers never changes them. A restore works the same way: one parser creates the directories and large
-files in order, and workers write the small files. At most 32 files and 8 MiB of small files wait at a time.
-With one core or a low limit of open files, there are no workers.
+of workers never changes them. In a restore, one parser creates the directories and files in order. On macOS,
+four workers write the small files. At most 32 files and 8 MiB of small files wait at a time. With one core
+or a low limit of open files, there are no workers.
+
+The numbers of workers come from measurements with 10,000 files of 4 KiB, compared with no workers:
+
+| System | Encrypt with 4 | Restore with 4 |
+|---|---|---|
+| macOS, M5 Ultra | equal | takes half the time |
+| Linux, GitHub runner | 10% to 16% faster | 12% to 15% faster |
+| Linux, container on that Mac | equal, and 28% faster if the files are not in memory | 25% to 35% slower |
+| Windows, GitHub runner | 12% to 16% faster | no clear difference |
+
+With one file in each of many nested directories, workers have nothing to do ahead, and encryption on macOS
+takes longer: 0.28 instead of 0.15 seconds for 1,000 files. For large files the cipher is the limit, which
+runs on one core. `RYP_TREE_WORKERS` sets the number, up to 4, for tests and
+`cargo bench --bench directory`.
 
 Before the final rename, a restore syncs every file on macOS and the whole filesystem on Linux. On Windows it
 does not, so a power failure right after the end can damage a restored directory. The encrypted file is
