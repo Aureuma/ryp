@@ -1,8 +1,8 @@
-# Releasing RYP
+# Releasing ryp
 
 The GitHub Release is the release. [`release.yml`](.github/workflows/release.yml) builds and
 publishes it when a version tag arrives. Homebrew then follows from the
-[tap](https://github.com/SHi-ON/homebrew-terrabillion). RYP is not published on crates.io, and
+[tap](https://github.com/Aureuma/homebrew-ryp). ryp is not published on crates.io, and
 `publish = false` in `Cargo.toml` keeps it that way until the owner decides otherwise.
 
 ## Version
@@ -59,7 +59,7 @@ Each archive has one folder with the binary, `LICENSE`, `THIRD-PARTY-NOTICES.md`
 5. Tag that commit and push the tag:
 
    ```sh
-   git tag -a vX.Y.0 -m "RYP vX.Y.0"
+   git tag -a vX.Y.0 -m "ryp vX.Y.0"
    git push origin vX.Y.0
    ```
 

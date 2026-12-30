@@ -3,7 +3,7 @@ use std::convert::TryInto;
 
 mod libsodium;
 
-// CryptoSystem is a set of cryptographical primitives we use in RYP to provide authenticated
+// CryptoSystem is a set of cryptographical primitives we use in ryp to provide authenticated
 // encryption using either passwords, or public/private keys. All functions work with fixed-size
 // array arguments (i.e. `&[u8; 32]`) and not slices/vectors, for obvious benefits.
 //

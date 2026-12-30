@@ -39,7 +39,7 @@ Credential combinators (encryption only, advanced):
 
 With no FILE, or when FILE is '-', read standard input. Use '-s' to write to standard output.
 
-Home page and documentation: <https://github.com/SHi-ON/ryp>",
+Home page and documentation: <https://github.com/Aureuma/ryp>",
         program_name = program_name,
         command_opts = opt_usage(define_mode_options),
         common_opts = opt_usage(define_common_options),

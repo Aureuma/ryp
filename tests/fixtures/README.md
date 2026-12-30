@@ -3,7 +3,7 @@
 These `.rypt.hex` files hold ciphertexts produced by the original `rypt`
 0.8.0, hex-encoded so they can live in a text repository. Decode the hex
 (whitespace is ignored) to get the encrypted file bytes. The tests in
-`compat_tests.rs` decrypt every fixture and check the plaintext, so RYP must
+`compat_tests.rs` decrypt every fixture and check the plaintext, so ryp must
 stay able to read files made by rypt 0.8.0.
 
 All keys and passwords used to create these fixtures are public test values.

@@ -1,7 +1,7 @@
 # Repository rules
 
 - The version source is `version` in `Cargo.toml`. Every commit raises `PATCH`. See `RELEASE.md`.
-- Files made by rypt 0.8.0 must keep decrypting, and rypt 0.8.0 must decrypt files made by RYP. The
+- Files made by rypt 0.8.0 must keep decrypting, and rypt 0.8.0 must decrypt files made by ryp. The
   `rypt` and `rych` byte strings in the source belong to the format and are not leftovers of the
   old name. See `INTERNALS.md`.
 - Files in `tests/fixtures` came from the original program. Never regenerate them.

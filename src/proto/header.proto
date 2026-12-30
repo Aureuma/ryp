@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package ryp;
 
-// RYP file header, wire compatible with rypt 0.8.0. Note, the header itself is not encrypted (as its contents are needed for decryption),
+// ryp file header, wire compatible with rypt 0.8.0. Note, the header itself is not encrypted (as its contents are needed for decryption),
 // but it is always authenticated via the AEAD encryption mode.
 message RypFileHeader {
     // Which crypto family to use and corresponding config. Required.

@@ -2,14 +2,14 @@
 
 ## [v0.9.0] - 2026-12-30
 
-First release as TerraBillion RYP. It continues [rypt](https://github.com/ashtuchkin/rypt) 0.8.0 by
+First release as ryp. It continues [rypt](https://github.com/ashtuchkin/rypt) 0.8.0 by
 Alexander Shtuchkin with the same options and the same file format.
 
 ### Added
 
 - Added `--fast` (AES-256-GCM) on ARM processors, for example Apple silicon.
 - Added release binaries for macOS and Linux on ARM and x86-64, and for Windows on x86-64.
-- Added a Homebrew formula: `brew install shi-on/terrabillion/ryp`.
+- Added a Homebrew formula.
 
 ### Changed
 

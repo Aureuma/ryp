@@ -1,6 +1,6 @@
 # File format
 
-RYP writes and reads the format that rypt 0.8.0 introduced. Nothing on disk changed with the
+ryp writes and reads the format that rypt 0.8.0 introduced. Nothing on disk changed with the
 rename: the `rypt` and `rych` byte strings below are part of the format and must stay as they are.
 `tests/compat_tests.rs` decrypts files made by the original program, and
 `tests/differential_tests.rs` exchanges files with its binary in both directions.

@@ -12,7 +12,7 @@ RYPT_ORIGINAL=/path/to/rypt cargo test --release --test differential_tests -- --
 | `basic_tests.rs` | round trips with every kind of credential, small and multi-chunk |
 | `cli_tests.rs` | every command-line option |
 | `compat_tests.rs` | files made by rypt 0.8.0 (`fixtures`) decrypt |
-| `differential_tests.rs` | RYP and the rypt 0.8.0 binary decrypt each other's files |
+| `differential_tests.rs` | ryp and the rypt 0.8.0 binary decrypt each other's files |
 | `force_tests.rs` | safety checks, and `--force` |
 | `tamper_tests.rs` | wrong keys, changed bytes, cut, extended and reordered files, broken headers |
 | `tty_verbosity_tests.rs` | what is printed on a terminal and in a pipe |
@@ -38,6 +38,6 @@ settled here:
 | `credentials.rs`: `test_checksumming` "invalid checksum, --skip-checksum-check" | unit tests in `src/cli/credentials.rs`. The flag is `--force` |
 
 The other ideas in `TODO.md` were features, for example signatures, a password strength warning, padding
-to hide the file size, locked memory and folder encryption. They are out of scope because RYP keeps the
+to hide the file size, locked memory and folder encryption. They are out of scope because ryp keeps the
 behavior and the format of the original. The README lists the resulting limits under Security. The old
 notes remain in the [original repository](https://github.com/ashtuchkin/rypt/tree/6cfe9ad1908f3563d2af954fd952c2f906cae8e8).

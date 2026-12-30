@@ -1,8 +1,8 @@
-# TerraBillion RYP
+# ryp
 
-[![ci](https://github.com/SHi-ON/ryp/actions/workflows/ci.yml/badge.svg)](https://github.com/SHi-ON/ryp/actions/workflows/ci.yml)
+[![ci](https://github.com/Aureuma/ryp/actions/workflows/ci.yml/badge.svg)](https://github.com/Aureuma/ryp/actions/workflows/ci.yml)
 
-RYP by TerraBillion is a command-line tool, `ryp`, that encrypts files and streams with passwords,
+**ryp** is a command-line tool that encrypts files and streams with passwords,
 key pairs, or combinations of them such as any two of three passwords.
 
 - Works offline, as a single binary, on macOS, Linux and Windows.
@@ -11,31 +11,31 @@ key pairs, or combinations of them such as any two of three passwords.
 - Authenticates everything. A changed, reordered or cut file fails to decrypt.
 - Reads and writes the file format of rypt 0.8.0, the tool it is based on.
 
-RYP has had no independent security audit. Read [Security](#security) before you rely on it.
+ryp has had no independent security audit. Read [Security](#security) before you rely on it.
 
 ## Installation
 
 With [Homebrew](https://brew.sh), on macOS or Linux:
 
 ```sh
-brew install shi-on/terrabillion/ryp
+brew install aureuma/ryp/ryp
 ```
 
 Other ways:
 
 - **Binary**: download the archive for your system from the
-  [releases](https://github.com/SHi-ON/ryp/releases), check it against `checksums.txt`, and put
+  [releases](https://github.com/Aureuma/ryp/releases), check it against `checksums.txt`, and put
   `ryp` in your `PATH`.
 - **Cargo**, with [Rust](https://rustup.rs) 1.101.0 or later and a C compiler:
 
   ```sh
-  cargo install --locked --git https://github.com/SHi-ON/ryp
+  cargo install --locked --git https://github.com/Aureuma/ryp
   ```
 
 - **Source**:
 
   ```sh
-  git clone https://github.com/SHi-ON/ryp
+  git clone https://github.com/Aureuma/ryp
   cd ryp
   cargo install --locked --path .
   ```
@@ -100,11 +100,11 @@ or `--discard-inputs` instead of answering the question at the end.
 
 ## Files from rypt
 
-RYP continues [rypt](https://github.com/ashtuchkin/rypt) 0.8.0 under a new name. The commands and
+ryp continues [rypt](https://github.com/ashtuchkin/rypt) 0.8.0 under a new name. The commands and
 options are the same, and so is the file format:
 
 - `ryp -d file.rypt` decrypts files made by rypt, without extra options. Existing key files work too.
-- rypt 0.8.0 decrypts files made by RYP with `rypt -d -S ryp file.ryp`.
+- rypt 0.8.0 decrypts files made by ryp with `rypt -d -S ryp file.ryp`.
 - New files end in `.ryp`. Use `-S rypt` to keep the old suffix.
 
 Every change is tested against the original program in both directions. [INTERNALS.md](INTERNALS.md)
@@ -112,32 +112,32 @@ describes the format.
 
 ## Security
 
-RYP is adapted from a third-party tool that had been unmaintained since 2019. Neither the original nor
-RYP has been audited. Its limits:
+ryp is adapted from a third-party tool that had been unmaintained since 2019. Neither the original nor
+ryp has been audited. Its limits:
 
 - **The sender is not proven.** Anyone with your public key can make a file you can decrypt. A
   file encrypted for a key pair carries no signature.
-- **Private key files are not encrypted.** RYP makes them readable only by you on macOS and Linux.
+- **Private key files are not encrypted.** ryp makes them readable only by you on macOS and Linux.
   Protect them, or encrypt them with a password.
 - **A stream is checked chunk by chunk** (about 1 MiB each). With `ryp -d | program`, the program
-  receives verified data before RYP has seen the end of the file. Check the exit code of `ryp` before
+  receives verified data before ryp has seen the end of the file. Check the exit code of `ryp` before
   you trust that nothing is missing. In file mode a failed output is deleted.
 - **The size of the file is visible**, and so is how many keys it has and how they are combined.
 - **Password strength is up to you.** Argon2id slows guessing down, with 64 MiB of memory per
-  guess, but does not save a weak password. RYP does not warn about one.
+  guess, but does not save a weak password. ryp does not warn about one.
 - **Deleting originals is ordinary deletion.** The data may still be recoverable from the disk.
 - **Secrets are not locked in memory** and could reach the swap file.
 - **Key pairs are not safe against a future quantum computer.** Passwords and symmetric keys do not
   have this problem.
 
-To report a vulnerability, open an [issue](https://github.com/SHi-ON/ryp/issues) that asks for a private
+To report a vulnerability, open an [issue](https://github.com/Aureuma/ryp/issues) that asks for a private
 contact, without the details.
 
 ## Other tools
 
 For one password or a few recipients, we recommend [age](https://github.com/FiloSottile/age). It is
 simpler, has an [open specification](https://c2sp.org/age) with several implementations, and is widely
-used. RYP is for what age does not offer: thresholds, required combinations and groups of keys.
+used. ryp is for what age does not offer: thresholds, required combinations and groups of keys.
 
 | Tool | Difference |
 |---|---|
@@ -156,7 +156,7 @@ Speed for one 256 MiB file with a key, best of three runs on an Apple M5 Ultra, 
 | `gpg -c` | 2.5.24 | at the end | 224 | 248 |
 | `openssl enc` | 4.1.1 | no | 1754 | 2363 |
 
-`gpg` and `openssl` ran with a password, whose derivation is part of their time. In RYP each password
+`gpg` and `openssl` ran with a password, whose derivation is part of their time. In ryp each password
 adds about 40 ms on this machine. Measure your own with `cargo bench --bench throughput`.
 
 ## Development
@@ -170,18 +170,17 @@ The pinned Rust version installs itself through [rustup](https://rustup.rs).
 [tests/README.md](tests/README.md) says what is tested, [RELEASE.md](RELEASE.md) how a release is made,
 and [CHANGELOG.md](CHANGELOG.md) what changed.
 
+The code starts from rypt commit
+[`6cfe9ad1908f3563d2af954fd952c2f906cae8e8`](https://github.com/ashtuchkin/rypt/tree/6cfe9ad1908f3563d2af954fd952c2f906cae8e8)
+of November 25, 2019, without its old CI configuration and two files of notes. The
+[history before it](https://github.com/ashtuchkin/rypt/commits/6cfe9ad1908f3563d2af954fd952c2f906cae8e8)
+is in the original repository. The binaries include [third-party libraries](THIRD-PARTY-NOTICES.md).
+
 ## Credits and license
 
-Based on [rypt](https://github.com/ashtuchkin/rypt) by Alexander Shtuchkin (Ashtuchkin), now
-maintained by TerraBillion. The original had been unmaintained for about seven years when
-TerraBillion took custody of this copy in December 2026. The original author is not involved in RYP,
-so please report problems here.
+**ryp** is based on [**rypt**](https://github.com/ashtuchkin/rypt), originally developed by Alexander Shtuchkin (Ashtuchkin). The original author is not affiliated with ryp; please report all issues in this repository.
 
-This repository starts from rypt commit
-[`6cfe9ad1908f3563d2af954fd952c2f906cae8e8`](https://github.com/ashtuchkin/rypt/tree/6cfe9ad1908f3563d2af954fd952c2f906cae8e8)
-of November 25, 2019. The import left out the old CI configuration and two files of notes. The
-[history before it](https://github.com/ashtuchkin/rypt/commits/6cfe9ad1908f3563d2af954fd952c2f906cae8e8)
-is in the original repository.
+MIT License
 
-[MIT license](LICENSE), copyright (c) 2019 Alexander Shtuchkin. The binaries include
-[third-party libraries](THIRD-PARTY-NOTICES.md).
+Copyright (c) 2019 Alexander Shtuchkin  
+Copyright (c) 2026 Aureuma
