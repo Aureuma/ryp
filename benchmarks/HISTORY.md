@@ -163,3 +163,29 @@ Other tools on the same machine, one 256 MiB file, best of three:
 | `age` | 1.1.1 | yes | 558 | 509 |
 | `gpg -c` | 2.4.4 | at the end | 478 | 570 |
 | `openssl enc` | 3.0.13 | no | 1219 | 1111 |
+
+## 2026-12-30 08:49 UTC, ryp 0.10.0, BASELINE v0.10.0 on enwik9
+
+- Commit: [`ca160de81938e8b83317b3031544f006890c9748`](https://github.com/Aureuma/ryp/commit/ca160de81938e8b83317b3031544f006890c9748)
+- Rust: rustc 1.101.0 (4fe83d837 2026-12-22)
+- Libraries: libsodium 1.0.23, libsodium-sys-stable 1.25.0, prost 0.14.6
+- Runner: ubuntu-24.04-arm, Neoverse-N2, 4 cores
+- Run: https://github.com/Aureuma/ryp/actions/runs/52714605336, median of 11 rounds
+- Check: none, this record is the baseline
+
+| Metric | Median | v0.10.0 code, same run | Change, same run | Since BASELINE record | Since previous record |
+|---|--:|--:|--:|--:|--:|
+| Encrypt, 1 KiB files | 1249 files/s | n/a | n/a | -4.5 % | -2.3 % |
+| Decrypt, 1 KiB files | 1287 files/s | n/a | n/a | -4.3 % | -1.7 % |
+| Encrypt, 1 MiB files | 304 MB/s | n/a | n/a | n/a | n/a |
+| Decrypt, 1 MiB files | 307 MB/s | n/a | n/a | n/a | n/a |
+| Encrypt, enwik9 stream | 463 MB/s | n/a | n/a | n/a | n/a |
+| Decrypt, enwik9 stream | 464 MB/s | n/a | n/a | n/a | n/a |
+| Encrypt, enwik9 stream `--fast` | 3197 MB/s | n/a | n/a | n/a | n/a |
+| Decrypt, enwik9 stream `--fast` | 3254 MB/s | n/a | n/a | n/a | n/a |
+| Encrypt, 1 KiB stream, password | 7.3 runs/s | n/a | n/a | +6.7 % | +6.7 % |
+| Decrypt, 1 KiB stream, password | 7.2 runs/s | n/a | n/a | +4.2 % | +7.4 % |
+| Encrypt, 1 KiB files, public key | 1179 files/s | n/a | n/a | +0.6 % | +0.6 % |
+| Decrypt, 1 KiB files, public key | 1222 files/s | n/a | n/a | +1.5 % | +1.8 % |
+| Encrypt, 1 KiB files, 2 of 3 keys | 1252 files/s | n/a | n/a | -1.3 % | -0.8 % |
+| Decrypt, 1 KiB files, 2 of 3 keys | 1293 files/s | n/a | n/a | -1.2 % | -0.6 % |
