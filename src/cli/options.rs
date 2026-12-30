@@ -4,8 +4,13 @@ use getopts::Options;
 // Modes of operation / subcommands
 pub fn define_mode_options(options: &mut Options) {
     options
-        .optflag("e", "encrypt", "encrypt files (default)")
-        .optflag("d", "decrypt", "decrypt files")
+        .optflag("e", "encrypt", "encrypt files and folders (default)")
+        .optflag("d", "decrypt", "decrypt files and restore folders")
+        .optflag(
+            "",
+            "verify",
+            "check encrypted files completely, without writing or deleting anything",
+        )
         .optflag("g", "gen-keypair", "generate public/private key pair(s)")
         .optflag("h", "help", "display this short help")
         .optflag("V", "version", "display version");
@@ -27,7 +32,7 @@ pub fn define_common_options(options: &mut Options) {
         .optflag(
             "f",
             "force",
-            "make sanity checks warnings instead of errors",
+            "skip sanity checks and replace existing files. Never replaces or deletes a folder",
         );
 }
 
@@ -42,18 +47,31 @@ pub fn define_crypt_options(options: &mut Options) {
         .optflag(
             "K",
             "keep-inputs",
-            "keep original files on successful operation (specify to avoid prompt at the end)",
+            "keep original files on successful operation (specify to avoid prompt at the end). \
+             Folders and encrypted folders are always kept",
         )
         .optflag(
             "D",
             "discard-inputs",
-            "delete original files on successful operation",
+            "delete original files on successful operation. Not possible with folders or \
+             encrypted folders",
+        )
+        .optopt(
+            "o",
+            "output",
+            &format!(
+                "write to exactly this new file or folder. Only for a single named input. The \
+                 parent folder must exist. Names of encrypted files must end with \".{}\" or the \
+                 suffix from -S",
+                DEFAULT_FILE_SUFFIX
+            ),
+            "PATH",
         )
         .optflag(
             "s",
             "stream",
             "streaming mode: single stream, non-file inputs allowed, writes to standard output; \
-             enabled by default if no inputs or '-' is specified",
+             enabled by default if no inputs or '-' is specified. Not possible with folders",
         )
         .optopt(
             "S",

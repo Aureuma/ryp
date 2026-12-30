@@ -2,7 +2,6 @@
 #![allow(clippy::type_complexity)]
 #![deny(bare_trait_objects)]
 
-#[allow(dead_code)]
 mod cancel;
 pub mod cli;
 pub mod commands;
@@ -14,9 +13,7 @@ mod header_io;
 mod io_streams;
 #[cfg(test)]
 mod legacy_readers;
-#[allow(dead_code)]
 mod output;
-#[allow(dead_code)]
 mod platform;
 mod progress;
 mod proto;
@@ -24,7 +21,6 @@ mod shamir;
 mod stream_crypto;
 mod stream_pipeline;
 pub mod terminal;
-#[allow(dead_code)]
 mod tree;
 pub mod ui;
 pub mod util;

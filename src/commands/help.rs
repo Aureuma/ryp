@@ -19,8 +19,18 @@ pub fn print_help(output: OutputStream, program_name: &str) -> anyhow::Result<()
     writeln!(
         stdout,
         "\
-Usage: {program_name} [OPTION].. [FILE]..
-Encrypt/decrypt FILE-s using passwords and/or public keys. 
+Usage: {program_name} [OPTION].. [PATH]..
+Encrypt/decrypt files and folders using passwords and/or public keys.
+
+Examples for a file and for a folder:
+  {program_name} notes.txt                  write notes.txt.ryp
+  {program_name} Photos                     write Photos.ryp with everything in the folder
+  {program_name} -d notes.txt.ryp           restore the file notes.txt
+  {program_name} -d Photos.ryp              restore the folder Photos
+  {program_name} --verify notes.txt.ryp     check an encrypted file
+  {program_name} --verify Photos.ryp        check an encrypted folder
+  {program_name} -o Private.ryp Photos      choose the name of the encrypted file
+  {program_name} -d -o Vacation Photos.ryp  choose the name of the restored folder
 
 Commands (use one):
 {command_opts}
@@ -37,7 +47,17 @@ Credentials:
 Credential combinators (encryption only, advanced):
 {credential_combinator_opts}
 
-With no FILE, or when FILE is '-', read standard input. Use '-s' to write to standard output.
+Existing names:
+  ryp stops with an error if the output exists. Use -f to replace a file, or -o to choose another
+  name. Folders are never replaced or merged. If you restore Photos in a terminal and that name is
+  taken, ryp uses 'Photos (restored)'. In scripts, with -q and with -o it stops with an error.
+
+Folders:
+  Each folder becomes one encrypted file beside it. ryp never deletes a folder or its encrypted
+  file. It keeps names and contents only, and no times, access rights, links or extended
+  attributes. A folder with links in it is rejected.
+
+With no PATH, or when PATH is '-', read standard input. Use '-s' to write to standard output.
 
 Home page and documentation: <https://github.com/Aureuma/ryp>",
         program_name = program_name,

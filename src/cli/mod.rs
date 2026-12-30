@@ -4,6 +4,7 @@ use getopts::Matches;
 use crate::cli::credentials::{get_decrypt_credentials, get_encrypt_credential};
 use crate::cli::io_streams::get_input_output_streams;
 use crate::cli::key_management::get_keypair_streams;
+use crate::commands::plan;
 use crate::commands::{
     Command, CryptDirectionOpts, CryptOptions, DecryptOptions, Destination, EncryptOptions,
     GenerateKeyPairOptions, InputCleanupPolicy, Job, Source,
@@ -14,7 +15,7 @@ use crate::{ReaderFactory, WriterFactory};
 use std::ffi::OsStr;
 
 mod credentials;
-mod io_streams;
+pub(crate) mod io_streams;
 mod key_management;
 pub mod options;
 
@@ -24,9 +25,10 @@ pub const DEFAULT_FILE_SUFFIX: &str = "ryp";
 pub const LEGACY_FILE_SUFFIX: &str = "rypt";
 
 #[derive(Clone, Copy, PartialEq)]
-enum CryptDirection {
+pub(crate) enum CryptDirection {
     Encrypt,
     Decrypt,
+    Verify,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -40,6 +42,7 @@ enum OperationMode {
 const MODES: &[(&str, OperationMode)] = &[
     ("e", OperationMode::Crypt(CryptDirection::Encrypt)),
     ("d", OperationMode::Crypt(CryptDirection::Decrypt)),
+    ("verify", OperationMode::Crypt(CryptDirection::Verify)),
     ("g", OperationMode::GenerateKeypair),
     ("h", OperationMode::Help),
     ("V", OperationMode::Version),
@@ -90,10 +93,27 @@ pub fn parse_command_line(
 
     Ok(match mode {
         OperationMode::Crypt(crypt_direction) => {
+            let verify = crypt_direction == CryptDirection::Verify;
+            let discard_inputs = matches.opt_present("discard-inputs");
+            ensure!(
+                !(verify && discard_inputs),
+                "--discard-inputs (-D) can't be used with --verify, which never deletes files."
+            );
+            let input_cleanup_policy = match (matches.opt_present("keep-inputs"), discard_inputs) {
+                (true, true) => bail!("Can't have both --keep-inputs and --discard-inputs flags."),
+                (true, false) => InputCleanupPolicy::KeepFiles,
+                (false, true) => InputCleanupPolicy::DeleteFiles,
+                (false, false) if verify => InputCleanupPolicy::KeepFiles,
+                (false, false) => InputCleanupPolicy::PromptUser,
+            };
+            let interactive =
+                stdin_is_tty && stdout_is_tty && stderr_is_tty && !matches.opt_present("q");
+
             let streams = get_input_output_streams(
                 &matches,
                 crypt_direction,
                 force,
+                interactive,
                 open_stdin,
                 open_stdout,
             )?;
@@ -109,22 +129,15 @@ pub fn parse_command_line(
                 stderr_is_tty,
             )?;
 
-            let input_cleanup_policy = match (
-                matches.opt_present("keep-inputs"),
-                matches.opt_present("discard-inputs"),
-            ) {
-                (true, true) => bail!("Can't have both --keep-inputs and --discard-inputs flags."),
-                (true, false) => InputCleanupPolicy::KeepFiles,
-                (false, true) => InputCleanupPolicy::DeleteFiles,
-                (false, false) => InputCleanupPolicy::PromptUser,
-            };
+            // The last step before credentials: no password prompt if no job can run.
+            let streams = plan::check_batch(streams, discard_inputs, ui)?;
 
             Command::CryptStreams(
                 streams,
                 CryptOptions {
                     input_cleanup_policy,
                     force,
-                    interactive: false,
+                    interactive,
                 },
                 match crypt_direction {
                     CryptDirection::Encrypt => CryptDirectionOpts::Encrypt(EncryptOptions {
@@ -134,10 +147,17 @@ pub fn parse_command_line(
                     CryptDirection::Decrypt => CryptDirectionOpts::Decrypt(DecryptOptions {
                         credentials: get_decrypt_credentials(&matches, force, ui)?,
                     }),
+                    CryptDirection::Verify => CryptDirectionOpts::Verify(DecryptOptions {
+                        credentials: get_decrypt_credentials(&matches, force, ui)?,
+                    }),
                 },
             )
         }
         OperationMode::GenerateKeypair => {
+            ensure!(
+                !matches.opt_present("output"),
+                "--output (-o) can't be used with --gen-keypair. Give the private key file as an input."
+            );
             let streams = get_keypair_streams(&matches, open_stdout)?;
             Command::GenerateKeyPair(GenerateKeyPairOptions { streams, force })
         }
@@ -175,7 +195,7 @@ fn check_and_adjust_ui_verbosity(
     if streams.len() == 1 {
         if let Source::Bytes(InputStream::Stdin { .. }) = streams[0].source {
             stdin_is_data = true;
-            stdin_is_binary = crypt_direction == CryptDirection::Decrypt;
+            stdin_is_binary = crypt_direction != CryptDirection::Encrypt;
         }
         if let Ok(Destination::Stdout(_)) = streams[0].destination {
             stdout_is_data = true;
