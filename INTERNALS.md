@@ -170,6 +170,18 @@ key can encrypt a directory to its owner. ryp writes to a private directory with
 with `.ryp-`, and renames it to the final name after all checks passed and all writes succeeded. The rename
 never replaces anything.
 
+### How ryp processes a directory
+
+One thread lists directories and up to four workers open and read the files up to 256 KiB, while a larger
+file is read by the thread that assembles the records. Records are assembled in archive order, so the number
+of workers never changes them. A restore works the same way: one parser creates the directories and large
+files in order, and workers write the small files. At most 32 files and 8 MiB of small files wait at a time.
+With one core or a low limit of open files, there are no workers.
+
+Before the final rename, a restore syncs every file on macOS and the whole filesystem on Linux. On Windows it
+does not, so a power failure right after the end can damage a restored directory. The encrypted file is
+always synced and always kept.
+
 ### Content that is not kept
 
 The records have only names and contents. There is no field for owners, dates, permissions, extended

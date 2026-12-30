@@ -101,6 +101,8 @@ is complete. After an error, ryp deletes it. After a crash, a power failure or a
 - When no ryp is running, you can delete it. The original folder and the encrypted file are not in it.
 - After an interrupted decryption it contains decrypted data. Deleting it does not erase that data securely, and
   a cloud service that syncs the folder may have copied it already.
+- Disks such as exFAT have no safe rename. There, a crash at the very end can also leave an incomplete file
+  under the final name. `ryp --verify` tells whether an encrypted file is complete.
 - ryp never deletes leftovers of an earlier run by itself. `ls -a` shows them.
 
 Then run the same ryp command again.

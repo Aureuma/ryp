@@ -9,6 +9,8 @@ use std::process::{Child, Command, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
+use util::CommandExt as _;
 use util::{assert_clean_failure, assert_success, stderr_text};
 
 mod util;
@@ -103,6 +105,7 @@ impl Place {
             .arg(self.temp.path().join("key"))
             .args(args)
             .env_remove("RYP_TREE_WORKERS")
+            .stdin(Stdio::null())
             .current_dir(&self.work);
         command
     }
@@ -162,7 +165,6 @@ struct Running(Option<Child>);
 
 fn start(command: &mut Command) -> Running {
     let child = command
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -175,11 +177,15 @@ impl Running {
         self.0.as_mut().unwrap().try_wait().unwrap().is_some()
     }
 
+    fn finish(self) -> Output {
+        self.finish_within(Duration::from_secs(60))
+    }
+
     /// The messages of ryp always fit into the pipes.
-    fn finish(mut self) -> Output {
+    fn finish_within(mut self, limit: Duration) -> Output {
         let start = Instant::now();
         while !self.has_ended() {
-            assert!(start.elapsed() < Duration::from_secs(60), "ryp hangs");
+            assert!(start.elapsed() < limit, "ryp hangs");
             thread::sleep(Duration::from_millis(1));
         }
         self.0.take().unwrap().wait_with_output().unwrap()
@@ -611,7 +617,7 @@ mod unix {
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     use std::os::unix::net::UnixListener;
-    use std::os::unix::process::CommandExt;
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
 
     use super::*;
 
@@ -642,6 +648,29 @@ mod unix {
 
     pub fn resume(running: &Running) {
         send(running, libc::SIGCONT);
+    }
+
+    /// Sends a signal to a stopped process and lets it go on.
+    fn interrupt(running: &Running, signal: libc::c_int) {
+        send(running, signal);
+        resume(running);
+    }
+
+    /// The program ended by the signal, so that a shell sees it, and printed the message before.
+    #[track_caller]
+    fn assert_ended_by(signal: libc::c_int, output: &Output, message: &str, case: &str) {
+        let stderr = stderr_text(output);
+        assert_eq!(output.status.signal(), Some(signal), "{case}: {stderr}");
+        assert!(stderr.contains(message), "{case}: {stderr}");
+        assert!(!stderr.contains("panicked"), "{case}: {stderr}");
+    }
+
+    impl Place {
+        fn stage(&self) -> PathBuf {
+            let names = self.names();
+            let stage = names.iter().find(|name| is_stage(name));
+            self.work.join(stage.expect("a job runs"))
+        }
     }
 
     /// Lowers limits of the program. Writes over the size fail like writes to a full disk.
@@ -1164,9 +1193,8 @@ mod unix {
             let mut command = place.ryp(&["before.txt", "Tree", "later.txt"]);
             command.env("RYP_TREE_WORKERS", workers);
             let running = place.start_halfway(with_default_signals(&mut command));
-            send(&running, signal);
-            resume(&running);
-            assert_refused(&running.finish(), "Interrupted", &case);
+            interrupt(&running, signal);
+            assert_ended_by(signal, &running.finish(), "Interrupted", &case);
             // The first job was complete before.
             place.succeed(&["--verify", "before.txt.ryp"]);
             fs::remove_file(place.work.join("before.txt.ryp")).unwrap();
@@ -1190,9 +1218,8 @@ mod unix {
             let mut command = place.ryp(&["-d", "before.txt.ryp", "Tree.ryp", "later.txt.ryp"]);
             command.env("RYP_TREE_WORKERS", workers);
             let running = place.start_halfway(with_default_signals(&mut command));
-            send(&running, libc::SIGINT);
-            resume(&running);
-            assert_refused(&running.finish(), "Interrupted", workers);
+            interrupt(&running, libc::SIGINT);
+            assert_ended_by(libc::SIGINT, &running.finish(), "Interrupted", workers);
             let first = place.work.join("before.txt");
             assert_eq!(fs::read(&first).unwrap(), b"before");
             fs::remove_file(first).unwrap();
@@ -1209,9 +1236,8 @@ mod unix {
         let before = tree(&place.work);
         let mut command = place.ryp(&["-D", "before.txt", "big", "later.txt"]);
         let running = place.start_halfway(with_default_signals(&mut command));
-        send(&running, libc::SIGINT);
-        resume(&running);
-        assert_refused(&running.finish(), "Interrupted", "-D");
+        interrupt(&running, libc::SIGINT);
+        assert_ended_by(libc::SIGINT, &running.finish(), "Interrupted", "-D");
         place.succeed(&["--verify", "before.txt.ryp"]);
         fs::remove_file(place.work.join("before.txt.ryp")).unwrap();
         assert_same(&before, &tree(&place.work), "-D");
@@ -1233,15 +1259,677 @@ mod unix {
         let stage = names.iter().find(|name| is_stage(name)).unwrap();
         let locked = place.work.join(stage).join("a");
         set_mode(&locked, 0o500);
-        send(&running, libc::SIGINT);
-        resume(&running);
+        interrupt(&running, libc::SIGINT);
         let output = running.finish();
-        assert_refused(&output, &format!("remains in '{stage}'"), "locked");
+        let message = format!("remains in '{stage}'");
+        assert_ended_by(libc::SIGINT, &output, &message, "locked");
         assert!(stderr_text(&output).contains("Interrupted"));
         assert_eq!(place.names(), [stage, "Tree", "Tree.ryp"]);
         let left: Vec<_> = tree(&place.work.join(stage)).into_keys().collect();
         assert_eq!(left, [Path::new("a"), Path::new("a/first")]);
         set_mode(&locked, 0o700);
+    }
+
+    /// Another file with the name, or other content of the same length and with the same time.
+    fn change(path: &Path, content: &[u8], as_other_file: bool) {
+        let modified = fs::metadata(path).unwrap().modified().unwrap();
+        if as_other_file {
+            let new = path.with_file_name("new");
+            fs::write(&new, content).unwrap();
+            fs::rename(new, path).unwrap();
+        } else {
+            fs::write(path, content).unwrap();
+        }
+        let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(modified).unwrap();
+    }
+
+    #[test]
+    fn a_source_that_changes_after_its_job_is_not_deleted() {
+        for decrypt in [false, true] {
+            for as_other_file in [false, true] {
+                let case = format!("decrypt: {decrypt}, other file: {as_other_file}");
+                let place = Place::new();
+                place.write("first", "first");
+                place.write("big", vec![b'b'; BIG]);
+                place.write("later", "later");
+                let mut sources = ["first", "big", "later"].map(String::from);
+                let mut outputs = sources.each_ref().map(|name| format!("{name}.ryp"));
+                let mut options = vec!["-D"];
+                if decrypt {
+                    place.succeed(&["-D", "first", "big", "later"]);
+                    std::mem::swap(&mut sources, &mut outputs);
+                    options.push("-d");
+                }
+                let [first, big, later] = &sources;
+                let args = [&options[..], &[first, big, later]].concat();
+                let running = place.start_halfway(&mut place.ryp(&args));
+                let source = place.work.join(first);
+                let other = vec![b'x'; fs::read(&source).unwrap().len()];
+                change(&source, &other, as_other_file);
+                resume(&running);
+                let message = format!("'{first}' was not deleted, because it has changed");
+                assert_refused(&running.finish(), &message, &case);
+                assert_eq!(fs::read(&source).unwrap(), other, "{case}");
+                // Nothing is wrong with the others.
+                let mut expected = [&outputs[..], std::slice::from_ref(first)].concat();
+                expected.sort();
+                assert_eq!(place.names(), expected, "{case}");
+            }
+        }
+    }
+
+    type Edit = fn(&Path);
+    const EDITS: [(&str, Edit); 3] = [
+        ("longer", |path| {
+            let mut file = fs::OpenOptions::new().append(true).open(path).unwrap();
+            file.write_all(b"more").unwrap();
+        }),
+        ("other content", |path| change(path, &[b'x'; BIG], false)),
+        ("another file", |path| change(path, &[b'x'; BIG], true)),
+    ];
+
+    #[test]
+    fn a_source_that_changes_while_it_is_read_is_not_deleted() {
+        for (case, edit) in EDITS {
+            let place = Place::new();
+            place.write("big", vec![b'b'; BIG]);
+            let source = place.work.join("big");
+            let running = place.start_halfway(&mut place.ryp(&["-D", "big"]));
+            edit(&source);
+            let changed = fs::read(&source).unwrap();
+            resume(&running);
+            let output = running.finish();
+            assert_refused(&output, "'big' changed while it was read", case);
+            assert!(fs::read(&source).unwrap() == changed, "{case}");
+        }
+    }
+
+    /// At a terminal there is no question about a file that changed, but about the others.
+    #[test]
+    fn a_source_that_changes_while_it_is_read_causes_a_warning() {
+        for (case, edit) in EDITS {
+            for args in [&["big"][..], &["small", "big"]] {
+                let place = Place::new();
+                place.write("big", vec![b'b'; BIG]);
+                place.write("small", "small");
+                let source = place.work.join("big");
+                let mut command = place.ryp(args);
+                // Enough also if some tries were too fast and have read a part of it.
+                command.stdin_buf("y\n".repeat(1 << 19)).unwrap();
+                command.tty_override(true, true, true);
+                let running = place.start_halfway(&mut command);
+                edit(&source);
+                let changed = fs::read(&source).unwrap();
+                resume(&running);
+                let output = running.finish();
+                assert_success(&output);
+                let stderr = stderr_text(&output);
+                assert!(
+                    stderr.contains("Warning: 'big' changed while it was read"),
+                    "{case}: {stderr}"
+                );
+                assert!(fs::read(&source).unwrap() == changed, "{case}");
+                let asks = stderr.contains("Remove original file(s)?");
+                assert_eq!(asks, args.len() == 2, "{case}: {stderr}");
+                assert_eq!(place.work.join("small").exists(), !asks, "{case}");
+                assert!(!stderr.contains("\n   big\n"), "{case}: {stderr}");
+                assert_eq!(stderr.contains("\n   small\n"), asks, "{case}: {stderr}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_interrupt_at_the_question_deletes_nothing() {
+        for args in [&["a"][..], &["a", "b"]] {
+            let place = Place::new();
+            place.write("a", "a");
+            place.write("b", "b");
+            let mut command = place.ryp(args);
+            command.tty_override(true, true, true);
+            // Without an answer, but not at its end.
+            command.stdin(Stdio::piped()).stdout(Stdio::null());
+            let messages = place.temp.path().join("messages");
+            command.stderr(fs::File::create(&messages).unwrap());
+            let child = with_default_signals(&mut command).spawn().unwrap();
+            let mut running = Running(Some(child));
+            let start = Instant::now();
+            while !fs::read_to_string(&messages).unwrap().contains("[y/N]") {
+                assert!(!running.has_ended(), "it does not ask");
+                assert!(start.elapsed() < Duration::from_secs(60), "ryp hangs");
+                thread::sleep(Duration::from_millis(1));
+            }
+            // The question is out, but the program may not wait for the answer yet.
+            thread::sleep(Duration::from_millis(50));
+            send(&running, libc::SIGINT);
+            let output = running.finish_within(Duration::from_secs(10));
+            assert_ended_by(libc::SIGINT, &output, "", &format!("{args:?}"));
+            for name in args {
+                assert!(place.work.join(name).exists(), "{name} is gone");
+                place.succeed(&["--verify", &format!("{name}.ryp")]);
+            }
+        }
+    }
+
+    /// Waits for the end and returns the time that the program itself needed. Other programs do not
+    /// change it much, unlike the time on the clock.
+    fn finish_with_cpu_time(mut running: Running) -> (Output, Duration) {
+        let id = running.0.as_ref().unwrap().id() as libc::pid_t;
+        let start = Instant::now();
+        let mut status = 0;
+        let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
+        // SAFETY: the child is not reaped yet, and both pointers have room for the results.
+        while unsafe { libc::wait4(id, &mut status, libc::WNOHANG, usage.as_mut_ptr()) } == 0 {
+            assert!(start.elapsed() < Duration::from_secs(60), "ryp hangs");
+            thread::sleep(Duration::from_millis(1));
+        }
+        // It is reaped now, so nothing may send a signal to its number.
+        let mut child = running.0.take().unwrap();
+        let mut stderr = vec![];
+        std::io::Read::read_to_end(&mut child.stderr.take().unwrap(), &mut stderr).unwrap();
+        // Finds no process. Clippy wants to see that nothing is left behind.
+        child.wait().ok();
+        // SAFETY: zeroes are valid, and the call has filled the structure.
+        let usage = unsafe { usage.assume_init() };
+        let time = |time: libc::timeval| {
+            Duration::from_secs(time.tv_sec as u64) + Duration::from_micros(time.tv_usec as u64)
+        };
+        let output = Output {
+            status: std::process::ExitStatus::from_raw(status),
+            stdout: vec![],
+            stderr,
+        };
+        (output, time(usage.ru_utime) + time(usage.ru_stime))
+    }
+
+    /// All records fit into one chunk, so the pipeline alone would only stop at the end.
+    #[test]
+    fn an_interrupt_stops_work_on_many_empty_files_early() {
+        const FILES: usize = 20_000;
+
+        let place = Place::new();
+        fs::create_dir(place.work.join("Tree")).unwrap();
+        for i in 0..FILES {
+            fs::File::create(place.work.join(format!("Tree/{i:05}"))).unwrap();
+        }
+        let whole = start(&mut place.ryp(&["-o", "Archive.ryp", "Tree"]));
+        let (output, whole) = finish_with_cpu_time(whole);
+        assert_success(&output);
+
+        let count = || {
+            let names = place.names();
+            let stage = names.iter().find(|name| is_stage(name))?;
+            let path = place.work.join(stage);
+            Some(fs::read_dir(path).map_or(0, |entries| entries.count()))
+        };
+        let mut early = false;
+        for _ in 0..20 {
+            let mut command = place.ryp(&["Tree"]);
+            let mut running = start(with_default_signals(&mut command));
+            while count().is_none() && !running.has_ended() {
+                thread::sleep(Duration::from_micros(100));
+            }
+            pause(&running);
+            if count().is_some() {
+                interrupt(&running, libc::SIGINT);
+                let (output, time) = finish_with_cpu_time(running);
+                assert_ended_by(libc::SIGINT, &output, "Interrupted", "encryption");
+                assert_eq!(place.names(), ["Archive.ryp", "Tree"]);
+                early = time < whole / 2;
+                if early {
+                    break;
+                }
+            } else {
+                drop(running);
+                fs::remove_file(place.work.join("Tree.ryp")).unwrap();
+            }
+        }
+        assert!(early, "the encryption goes on after the interrupt");
+
+        for _ in 0..20 {
+            let mut command = place.ryp(&["-d", "Archive.ryp"]);
+            let mut running = start(with_default_signals(&mut command));
+            while count().unwrap_or(0) == 0 && !running.has_ended() {
+                thread::sleep(Duration::from_micros(100));
+            }
+            pause(&running);
+            let mut most = count().unwrap_or(FILES);
+            if most > FILES / 4 {
+                // It was faster than this test.
+                drop(running);
+                place.reset(&Tree::from([
+                    ("Archive.ryp".into(), Entry::Other),
+                    ("Tree".into(), Entry::Directory),
+                ]));
+                continue;
+            }
+            interrupt(&running, libc::SIGINT);
+            while !running.has_ended() {
+                most = most.max(count().unwrap_or(0));
+            }
+            assert_ended_by(libc::SIGINT, &running.finish(), "Interrupted", "restore");
+            assert_eq!(place.names(), ["Archive.ryp", "Tree"]);
+            assert!(most < FILES / 2, "it still created {most} files");
+            return;
+        }
+        panic!("ryp is always faster than this test");
+    }
+
+    fn make_fifo(path: &Path) {
+        let path = CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: the path is a C string.
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+    }
+
+    /// Also after a job that has asked for signals.
+    #[test]
+    fn an_interrupt_ends_the_wait_for_a_named_pipe() {
+        for (args, output) in [
+            (&["-f", "fifo"][..], None),
+            (&["-f", "file", "fifo"], Some("file.ryp")),
+            (&["-d", "-f", "fifo.ryp"], None),
+            (&["-d", "-f", "other.ryp", "fifo.ryp"], Some("other")),
+        ] {
+            for has_writer in [false, true] {
+                let case = format!("{args:?}, writer: {has_writer}");
+                let place = Place::new();
+                place.write("file", "file");
+                place.succeed(&["-o", "other.ryp", "file"]);
+                let fifo = place.work.join(args[args.len() - 1]);
+                make_fifo(&fifo);
+                // Opened for both, so that this does not wait either.
+                let writer = has_writer.then(|| {
+                    let mut options = fs::OpenOptions::new();
+                    options.read(true).write(true).open(&fifo).unwrap()
+                });
+                let mut command = place.ryp(args);
+                let mut running = start(with_default_signals(&mut command));
+                while output.is_some_and(|output| !place.work.join(output).exists()) {
+                    assert!(!running.has_ended(), "{case}");
+                    thread::sleep(Duration::from_millis(1));
+                }
+                // Nothing shows that it waits. Too early would only make the test easier to pass.
+                thread::sleep(Duration::from_millis(200));
+                assert!(!running.has_ended(), "{case}");
+                println!("{case}");
+                send(&running, libc::SIGINT);
+                let output = running.finish_within(Duration::from_secs(10));
+                assert_ended_by(libc::SIGINT, &output, "", &case);
+                drop(writer);
+                assert!(fs::symlink_metadata(&fifo).is_ok(), "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_named_pipe_in_a_batch_that_discards_is_refused() {
+        let place = Place::new();
+        place.write("file", "file");
+        place.succeed(&["-D", "file"]);
+        make_fifo(&place.work.join("fifo.ryp"));
+        for inputs in [["file.ryp", "fifo.ryp"], ["fifo.ryp", "file.ryp"]] {
+            let args = [&["-d", "-D", "-f"][..], &inputs].concat();
+            place.refuse(&mut place.ryp(&args), "fifo.ryp: Not a regular file");
+        }
+    }
+
+    /// Publication renames whatever has the name of the stage, so it must be the one of this job.
+    #[test]
+    fn a_foreign_stage_is_not_published() {
+        let cases: [&[&str]; 6] = [
+            &["-D", "big"],
+            &["-f", "-D", "taken"],
+            &["-d", "-D", "big.ryp"],
+            &["-d", "-f", "-D", "taken.ryp"],
+            &["Tree"],
+            &["-d", "-o", "Restored", "Tree.ryp"],
+        ];
+        for args in cases {
+            let place = Place::new();
+            place.write_big_tree();
+            let input = args[args.len() - 1];
+            let source = input.trim_end_matches(".ryp");
+            if source != "Tree" {
+                place.write(source, vec![b'b'; BIG]);
+            }
+            if args.contains(&"-d") {
+                let options: &[&str] = if source == "Tree" { &[] } else { &["-D"] };
+                place.succeed(&[options, &[source]].concat());
+            }
+            if source == "taken" {
+                let target = if input == source { "taken.ryp" } else { source };
+                place.write(target, "old content");
+            }
+
+            let running = place.start_halfway(&mut place.ryp(args));
+            let stage = place.stage();
+            let is_dir = stage.is_dir();
+            let moved = place.temp.path().join("moved");
+            fs::rename(&stage, &moved).unwrap();
+            if is_dir {
+                fs::create_dir(&stage).unwrap();
+                fs::write(stage.join("foreign"), "foreign").unwrap();
+            } else {
+                fs::write(&stage, "foreign").unwrap();
+            }
+            // With the foreign stage, which is not ours to delete.
+            let before = tree(&place.work);
+            resume(&running);
+            let case = format!("{args:?}");
+            assert_refused(&running.finish(), "another program replaced it", &case);
+            assert_same(&before, &tree(&place.work), &case);
+        }
+    }
+
+    /// The process stands still after it has listed the files to delete.
+    #[test]
+    fn a_cleanup_can_share_the_work_with_another_program() {
+        const FILES: usize = 2000;
+
+        let place = Place::new();
+        for i in 0..FILES {
+            place.write(&format!("Tree/a/{i:04}"), "");
+        }
+        place.write("Tree/big", vec![b'b'; BIG]);
+        place.succeed(&["Tree"]);
+        for with_directory in [false, true] {
+            let mut tries = 0;
+            loop {
+                tries += 1;
+                assert!(tries < 50, "ryp is always faster than this test");
+                let mut command = place.ryp(&["-d", "-o", "Restored", "Tree.ryp"]);
+                // Without workers all files are there before the large one.
+                command.env("RYP_TREE_WORKERS", "0");
+                let mut running = place.start_halfway(with_default_signals(&mut command));
+                let directory = place.stage().join("a");
+                let left = || {
+                    let entries = fs::read_dir(&directory).into_iter().flatten();
+                    entries.flatten().collect::<Vec<_>>()
+                };
+                assert_eq!(left().len(), FILES);
+                interrupt(&running, libc::SIGINT);
+                while left().len() == FILES && !running.has_ended() {}
+                pause(&running);
+                let left = left();
+                let in_time = !left.is_empty();
+                for entry in left {
+                    fs::remove_file(entry.path()).unwrap();
+                }
+                if in_time && with_directory {
+                    fs::remove_dir(&directory).unwrap();
+                }
+                resume(&running);
+                let output = running.finish();
+                assert_ended_by(libc::SIGINT, &output, "Interrupted", "cleanup");
+                assert!(!stderr_text(&output).contains("remains"));
+                assert_eq!(place.names(), ["Tree", "Tree.ryp"]);
+                if in_time {
+                    break;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn names_in_errors_are_escaped() {
+        let place = Place::new();
+        let bidi = "a\u{202e}b";
+        let escaped = "a\\u{202e}b";
+        let check = |command: &mut Command, message: &str| {
+            place.refuse(command, message);
+            let stderr = stderr_text(&start(command).finish());
+            let unsafe_char = |c: char| (c.is_control() && c != '\n') || c == '\u{202e}';
+            assert!(!stderr.contains(unsafe_char), "{stderr:?}");
+        };
+
+        // In a nested directory with such a name.
+        let nested = format!("Tree/{bidi}/{bidi}");
+        place.write(&format!("{nested}/file"), "file");
+        let nested = place.work.join(nested);
+        let shown = format!("Tree/{escaped}/{escaped}");
+        for (name, shown_name) in [(bidi, escaped), ("c\u{2066}d", "c\\u{2066}d")] {
+            let bad = nested.join(name);
+            symlink("file", &bad).unwrap();
+            let message = format!("'{shown}/{shown_name}' is a link");
+            check(&mut place.ryp(&["Tree"]), &message);
+            fs::remove_file(&bad).unwrap();
+            make_fifo(&bad);
+            let message = format!("'{shown}/{shown_name}' is not a regular file");
+            check(&mut place.ryp(&["Tree"]), &message);
+            fs::remove_file(&bad).unwrap();
+        }
+        let bad = nested.join("x\x1b[2Jy");
+        fs::write(&bad, "").unwrap();
+        check(&mut place.ryp(&["Tree"]), "x\\u{1b}[2Jy");
+        check(&mut place.ryp(&["Tree"]), &format!("'{shown}'"));
+        fs::remove_file(&bad).unwrap();
+
+        if is_root() {
+            return;
+        }
+        let bad = nested.join(bidi);
+        fs::write(&bad, "").unwrap();
+        set_mode(&bad, 0o000);
+        let message = format!("Error opening '{shown}/{escaped}'");
+        check(&mut place.ryp(&["Tree"]), &message);
+        fs::remove_file(&bad).unwrap();
+
+        // Of a plain file, in both directions.
+        for (name, shown) in [
+            (bidi.to_string(), escaped.to_string()),
+            ("x\x1b[2Jy".into(), "x\\u{1b}[2Jy".into()),
+        ] {
+            let archive = format!("{name}.ryp");
+            for (args, path, shown) in [
+                (&[&*name][..], &name, shown.clone()),
+                (&["-d", &archive], &archive, format!("{shown}.ryp")),
+                (&["--verify", &archive], &archive, format!("{shown}.ryp")),
+            ] {
+                place.write(path, "content");
+                set_mode(&place.work.join(path), 0o000);
+                check(&mut place.ryp(args), &format!("Error opening '{shown}'"));
+                fs::remove_file(place.work.join(path)).unwrap();
+            }
+        }
+    }
+
+    /// Replaces an old file in both directions. `mark` gives it properties, and `observe` tells them.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    fn assert_force_keeps<T: PartialEq + std::fmt::Debug>(
+        place: &Place,
+        mark: impl Fn(&Path),
+        observe: impl Fn(&Path) -> T,
+    ) {
+        for (args, target) in [
+            (["-f", "data"].as_slice(), "data.ryp"),
+            (&["-d", "-f", "data.ryp"], "data"),
+        ] {
+            place.write("data", "new content");
+            fs::remove_file(place.work.join("data.ryp")).ok();
+            place.succeed(&["data"]);
+            fs::remove_file(place.work.join(target)).unwrap();
+            place.write(target, "old");
+            let target = place.work.join(target);
+            mark(&target);
+            let before = observe(&target);
+            place.succeed(args);
+            assert_ne!(fs::read(&target).unwrap(), b"old");
+            assert_eq!(observe(&target), before, "{args:?}");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    mod macos {
+        use super::*;
+
+        fn run(program: &str, args: &[&str], path: &Path) -> String {
+            let output = Command::new(program).args(args).arg(path).output();
+            let output = output.unwrap();
+            assert_success(&output);
+            util::stdout_text(&output)
+        }
+
+        /// The entries of the access list, one per line.
+        fn acl(path: &Path) -> Vec<String> {
+            let listed = run("/bin/ls", &["-lde"], path);
+            listed.lines().skip(1).map(String::from).collect()
+        }
+
+        fn share(directory: &Path) {
+            let entry = "everyone allow read,list,search,file_inherit,directory_inherit";
+            run("/bin/chmod", &["+a", entry], directory);
+        }
+
+        #[test]
+        fn unfinished_output_has_no_inherited_access_list() {
+            let place = Place::new();
+            place.write_big_tree();
+            share(&place.work);
+            place.write("normal", "");
+            let normal = acl(&place.work.join("normal"));
+            assert_eq!(normal.len(), 1, "{normal:?}");
+
+            let running = place.start_halfway(&mut place.ryp(&["-o", "Archive.ryp", "Tree"]));
+            assert_eq!(acl(&place.stage()), [""; 0]);
+            resume(&running);
+            assert_success(&running.finish());
+            assert_eq!(acl(&place.work.join("Archive.ryp")), normal);
+
+            let running = place.start_halfway(&mut place.ryp(&["-d", "Archive.ryp"]));
+            let stage = place.stage();
+            assert_eq!(acl(&stage), [""; 0]);
+            let entries = tree(&stage);
+            assert!(entries.len() >= 2);
+            for path in entries.keys() {
+                assert_eq!(acl(&stage.join(path)), [""; 0], "{}", path.display());
+            }
+            resume(&running);
+            assert_success(&running.finish());
+            // A restored folder stays private.
+            let restored = place.work.join("Archive");
+            assert_eq!(acl(&restored), [""; 0]);
+            for path in tree(&restored).keys() {
+                assert_eq!(acl(&restored.join(path)), [""; 0], "{}", path.display());
+            }
+        }
+
+        #[test]
+        fn force_keeps_the_access_list_and_attributes() {
+            for shared in [false, true] {
+                let place = Place::new();
+                if shared {
+                    share(&place.work);
+                }
+                assert_force_keeps(
+                    &place,
+                    |path| {
+                        run("/bin/chmod", &["+a", "staff allow read,execute"], path);
+                        run("/usr/bin/xattr", &["-w", "ryp.test", "kept"], path);
+                        set_mode(path, 0o640);
+                        let acl = acl(path);
+                        assert_eq!(acl.len(), 1 + usize::from(shared), "{acl:?}");
+                    },
+                    |path| {
+                        let value = run("/usr/bin/xattr", &["-p", "ryp.test"], path);
+                        (acl(path), value, mode(path))
+                    },
+                );
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    mod linux {
+        use super::*;
+
+        fn c_path(path: &Path) -> CString {
+            CString::new(path.as_os_str().as_bytes()).unwrap()
+        }
+
+        fn set_attribute(path: &Path, value: &[u8]) -> std::io::Result<()> {
+            // SAFETY: both names are C strings, and the pointer and length describe the value.
+            let result = unsafe {
+                libc::setxattr(
+                    c_path(path).as_ptr(),
+                    c"user.ryp.test".as_ptr(),
+                    value.as_ptr().cast(),
+                    value.len(),
+                    0,
+                )
+            };
+            if result == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
+        }
+
+        fn attribute(path: &Path) -> Vec<u8> {
+            let mut value = vec![0u8; 100];
+            // SAFETY: both names are C strings, and the pointer and length describe the buffer.
+            let len = unsafe {
+                libc::getxattr(
+                    c_path(path).as_ptr(),
+                    c"user.ryp.test".as_ptr(),
+                    value.as_mut_ptr().cast(),
+                    value.len(),
+                )
+            };
+            let len = usize::try_from(len).unwrap_or_else(|_| {
+                panic!("no attribute: {}", std::io::Error::last_os_error());
+            });
+            value.truncate(len);
+            value
+        }
+
+        #[test]
+        fn force_keeps_the_attributes() {
+            let place = Place::new();
+            place.write("probe", "");
+            if let Err(error) = set_attribute(&place.work.join("probe"), b"x") {
+                eprintln!("skipped: this filesystem has no attributes: {error}");
+                return;
+            }
+            assert_force_keeps(
+                &place,
+                |path| {
+                    set_attribute(path, b"kept").unwrap();
+                    set_mode(path, 0o640);
+                },
+                |path| (attribute(path), mode(path)),
+            );
+        }
+
+        #[test]
+        fn force_keeps_the_access_list() {
+            let place = Place::new();
+            place.write("probe", "");
+            let set = |path: &Path| {
+                let mut command = Command::new("setfacl");
+                command.args(["-m", "u:65534:r"]).arg(path).output()
+            };
+            match set(&place.work.join("probe")) {
+                Ok(output) if output.status.success() => {}
+                result => {
+                    eprintln!("skipped: no access lists here: {result:?}");
+                    return;
+                }
+            }
+            assert_force_keeps(
+                &place,
+                |path| {
+                    set_mode(path, 0o640);
+                    assert_success(&set(path).unwrap());
+                },
+                |path| {
+                    let mut command = Command::new("getfacl");
+                    command.args(["-c", "-n", "-p"]).arg(path);
+                    let list = util::stdout_text(&command.output().unwrap());
+                    assert!(list.contains("user:65534:r"), "{list}");
+                    (list, mode(path))
+                },
+            );
+        }
     }
 
     /// A volume of 4 MiB, inside the source and as the place of the output.

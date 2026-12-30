@@ -17,8 +17,21 @@ streams still decrypt in both directions with rypt 0.8.0 and older versions of r
 
 ### Changed
 
-- An output file now appears under its name only when it is complete. With `-f`, a failed run leaves the
-  existing file as it was.
+- An output file now appears under its name only when it is complete, except on disks such as exFAT that
+  have no safe rename. With `-f`, a failed run leaves the existing file as it was.
+- With `-f`, the existing file is replaced and not overwritten in place. Its access rights and extended
+  attributes stay. Its other hard links keep the old content, its folder must be writable, and the disk
+  needs space for both.
+- Ctrl-C removes unfinished output before the program ends.
+- `--discard-inputs` with several files decrypts nothing if one of them is missing or cannot be decrypted.
+- If several inputs have the same output, all of them are refused. Before, the first one was encrypted.
+- A file name that ends with a dot keeps the dot: `notes.` becomes `notes..ryp`. A suffix set with `-S` can
+  contain a dot.
+
+### Fixed
+
+- `--discard-inputs` and the question at the end no longer delete a file that another program replaced or
+  changed after ryp started to read it. All earlier versions delete it.
 
 ### Limits
 

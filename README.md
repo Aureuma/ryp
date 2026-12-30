@@ -120,7 +120,7 @@ or `--discard-inputs` instead of answering the question at the end.
 | `-o PATH` | write the result of one input to this path |
 | `-S SUFFIX` | use another file suffix than `.ryp` |
 | `-K`, `-D` | keep or delete the original files on success. `-D` is refused for folders |
-| `-f` | turn safety checks into warnings, and overwrite existing files, but never folders |
+| `-f` | skip safety checks, and overwrite existing files, but never folders |
 | `--fast` | use AES-256-GCM. Needs a CPU with AES instructions, for encryption and decryption |
 | `-v`, `-q` | print more or less |
 

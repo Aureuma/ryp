@@ -645,13 +645,29 @@ fn a_resource_fork_causes_a_warning() -> Result<()> {
     let files = [("a", Some("1")), ("b", Some("2"))];
     util::build_tree(&sandbox.path("Photos"), &files)?;
     std::fs::write(sandbox.path("Photos/a/..namedfork/rsrc"), "fork")?;
+    let warning = "Warning: ryp keeps only the normal content of files. Files that also have a resource fork or alternate data streams: 1";
     let output = sandbox.run_at_terminal(&["Photos"], "")?;
     assert_success(&output);
     let lines = visible_lines(&output);
     assert_eq!(
-        lines[2],
-        "Encrypted 2 files and 0 subfolders. Original folder kept."
+        lines[2..],
+        [
+            "Encrypted 2 files and 0 subfolders. Original folder kept.",
+            warning
+        ]
     );
-    assert!(lines[3].starts_with("Warning: 1 of the files"), "{lines:?}");
+
+    // In a script it is the only line, because it is about lost data.
+    let output = sandbox.run(&["-o", "script.ryp", "Photos"])?;
+    assert_success(&output);
+    assert_eq!(visible_lines(&output), [warning]);
+    let output = sandbox.run(&["-qq", "-o", "quiet.ryp", "Photos"])?;
+    assert_success(&output);
+    assert_eq!(util::stderr_text(&output), "");
+
+    std::fs::remove_file(sandbox.path("Photos/a"))?;
+    let output = sandbox.run(&["-o", "without.ryp", "Photos"])?;
+    assert_success(&output);
+    assert_eq!(util::stderr_text(&output), "");
     Ok(())
 }
