@@ -1,5 +1,21 @@
 # Changelog
 
+## [v0.10.0] - 2026-12-30
+
+The commands, options and file format are the same as in v0.9.0.
+
+### Changed
+
+- Changed the display name to ryp, in lowercase, in the documentation, the help text and the package.
+- Moved the project to [Aureuma/ryp](https://github.com/Aureuma/ryp).
+- Moved the Homebrew tap to [Aureuma/homebrew-ryp](https://github.com/Aureuma/homebrew-ryp). Install
+  with `brew install aureuma/ryp/ryp`.
+- Rewrote the credits to the original author, and added Aureuma to the copyright lines of the license.
+
+### Fixed
+
+- Corrected the required Rust version and the security contact in the README.
+
 ## [v0.9.0] - 2026-12-30
 
 First release as ryp. It continues [rypt](https://github.com/ashtuchkin/rypt) 0.8.0 by
