@@ -156,34 +156,34 @@ compare numbers only when the runner and its CPU are the same. [All runs](benchm
 kept, with more on how to read them.
 
 <!-- benchmarks:start -->
-As of 2026-12-30: ryp 0.10.0 on ubuntu-24.04-arm, Neoverse-N2, 4 cores.
+As of 2026-12-30: ryp 0.10.0 on ubuntu-24.04-arm, Neoverse-V3, 4 cores.
 
 | Metric | Median | Against the v0.10.0 code, same run |
 |---|--:|--:|
-| Encrypt, 1 KiB files | 1306 files/s | -0.3 % |
-| Decrypt, 1 KiB files | 1341 files/s | -0.7 % |
-| Encrypt, 1 MiB files | 291 MiB/s | -0.6 % |
-| Decrypt, 1 MiB files | 296 MiB/s | +0.3 % |
-| Encrypt, 256 MiB stream | 442 MiB/s | +0.0 % |
-| Decrypt, 256 MiB stream | 443 MiB/s | +0.0 % |
-| Encrypt, 256 MiB stream, `--fast` | 3003 MiB/s | -0.0 % |
-| Decrypt, 256 MiB stream, `--fast` | 3059 MiB/s | +0.4 % |
-| Encrypt, 1 KiB stream, password | 7.1 runs/s | -0.6 % |
-| Decrypt, 1 KiB stream, password | 7.2 runs/s | +1.8 % |
-| Encrypt, 1 KiB files, public key | 1221 files/s | +1.0 % |
-| Decrypt, 1 KiB files, public key | 1252 files/s | +1.0 % |
-| Encrypt, 1 KiB files, 2 of 3 keys | 1296 files/s | +0.3 % |
-| Decrypt, 1 KiB files, 2 of 3 keys | 1325 files/s | -0.5 % |
+| Encrypt, 1 KiB files | 2277 files/s | +0.1 % |
+| Decrypt, 1 KiB files | 2355 files/s | +0.2 % |
+| Encrypt, 1 MiB files | 351 MiB/s | -0.6 % |
+| Decrypt, 1 MiB files | 353 MiB/s | -0.4 % |
+| Encrypt, 256 MiB stream | 511 MiB/s | +0.0 % |
+| Decrypt, 256 MiB stream | 511 MiB/s | +0.0 % |
+| Encrypt, 256 MiB stream, `--fast` | 2993 MiB/s | +0.0 % |
+| Decrypt, 256 MiB stream, `--fast` | 3079 MiB/s | +0.0 % |
+| Encrypt, 1 KiB stream, password | 8.3 runs/s | -0.8 % |
+| Decrypt, 1 KiB stream, password | 8.4 runs/s | -0.6 % |
+| Encrypt, 1 KiB files, public key | 2042 files/s | +0.1 % |
+| Decrypt, 1 KiB files, public key | 2098 files/s | +0.1 % |
+| Encrypt, 1 KiB files, 2 of 3 keys | 2258 files/s | +0.1 % |
+| Decrypt, 1 KiB files, 2 of 3 keys | 2342 files/s | +0.2 % |
 
 Other tools on the same machine, one 256 MiB file, best of three:
 
 | Tool | Version | Data authenticated | Encrypt, MiB/s | Decrypt, MiB/s |
 |---|---|---|--:|--:|
-| `ryp` | 0.10.0 | yes | 443 | 443 |
-| `ryp --fast` | 0.10.0 | yes | 3007 | 3010 |
-| `age` | 1.1.1 | yes | 550 | 504 |
-| `gpg -c` | 2.4.4 | at the end | 479 | 574 |
-| `openssl enc` | 3.0.13 | no | 1225 | 1135 |
+| `ryp` | 0.10.0 | yes | 511 | 511 |
+| `ryp --fast` | 0.10.0 | yes | 3001 | 3081 |
+| `age` | 1.1.1 | yes | 629 | 602 |
+| `gpg -c` | 2.4.4 | at the end | 510 | 638 |
+| `openssl enc` | 3.0.13 | no | 1509 | 1485 |
 <!-- benchmarks:end -->
 
 `gpg` and `openssl` run with a password, whose derivation is part of their time.
