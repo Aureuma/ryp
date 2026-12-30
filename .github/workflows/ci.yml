@@ -50,13 +50,16 @@ jobs:
       - run: cargo test --locked --no-fail-fast
       - run: cargo run --locked -- --version
 
-  # Exchanges files in both directions with the last binary the original author released.
+  # Exchanges files in both directions with the last binary the original author released and with the
+  # last ryp before directory support. Both must return the exact records of a directory.
   compatibility:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       ORIGINAL: rypt-v0.8.0-linux-x86_64
       ORIGINAL_SHA256: f40d4f214f9a1f566b08d256fbfbd3c05fdaa7f1495a35a440a17fdc3dcd5255
+      PREVIOUS: ryp_0.10.0_linux_amd64
+      PREVIOUS_SHA256: 9e0875e01a5833ded0bad2af824777d0d809451619806ba24e2dd84603773246
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -69,4 +72,10 @@ jobs:
           echo "$ORIGINAL_SHA256  $ORIGINAL.tar.gz" | sha256sum -c
           tar xzf "$ORIGINAL.tar.gz"
           echo "RYPT_ORIGINAL=$RUNNER_TEMP/$ORIGINAL/rypt" >> "$GITHUB_ENV"
+          curl -fsSLO --retry 5 "https://github.com/Aureuma/ryp/releases/download/v0.10.0/$PREVIOUS.tar.gz"
+          echo "$PREVIOUS_SHA256  $PREVIOUS.tar.gz" | sha256sum -c
+          tar xzf "$PREVIOUS.tar.gz"
+          echo "RYP_PREVIOUS=$RUNNER_TEMP/$PREVIOUS/ryp" >> "$GITHUB_ENV"
       - run: cargo test --locked --release --test differential_tests -- --ignored
+      - run: cargo test --locked --release --lib legacy_readers -- --ignored
+      - run: cargo bench --locked --bench directory -- --smoke

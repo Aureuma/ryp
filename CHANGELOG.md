@@ -1,5 +1,32 @@
 # Changelog
 
+## [v0.11.0] - Unreleased
+
+ryp encrypts folders without another archiver. Restoring a folder needs ryp 0.11.0 or later. Files and
+streams still decrypt in both directions with rypt 0.8.0 and older versions of ryp.
+
+### Added
+
+- Added folders as input. `ryp Photos` makes `Photos.ryp`, and `ryp -d Photos.ryp` restores `Photos`.
+  Hidden files and empty folders are included. The original folder and its encrypted file are always kept.
+- Added `--verify`, which checks encrypted files and folders completely and writes nothing.
+- Added `-o` (`--output`), which sets the path of the result for one input.
+- Added a [recovery guide](https://github.com/Aureuma/ryp/blob/main/docs/directory-recovery.md) for people
+  who have only an older version. rypt 0.8.0 and older versions of ryp decrypt an encrypted folder to a
+  file of records, not to a folder.
+
+### Changed
+
+- An output file now appears under its name only when it is complete. With `-f`, a failed run leaves the
+  existing file as it was.
+
+### Limits
+
+- Only names and contents of a folder are kept. Dates, permissions, owners, tags, extended attributes and
+  resource forks are not.
+- A folder with a symbolic link, a junction, a device or a name that is not portable is refused.
+- Folders cannot be used with `-s` or `-D`.
+
 ## [v0.10.1] - 2026-12-30
 
 The program, its options and the file format are the same as in v0.10.0.

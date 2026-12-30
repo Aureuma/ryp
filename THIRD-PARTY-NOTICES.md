@@ -29,15 +29,29 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 | Library | Copyright |
 |---|---|
+| [ambient-authority](https://github.com/sunfishcode/ambient-authority) | Copyrights in the `ambient-authority` project are retained by their contributors |
 | [anyhow](https://github.com/dtolnay/anyhow), [thiserror](https://github.com/dtolnay/thiserror) | David Tolnay |
+| [bitflags](https://github.com/bitflags/bitflags) | Copyright (c) 2014 The Rust Project Developers |
 | [bytes](https://github.com/tokio-rs/bytes) | Copyright (c) 2018 Carl Lerche |
+| [cap-std, cap-fs-ext, cap-primitives](https://github.com/bytecodealliance/cap-std) | Copyrights in the `cap-std`, `cap-fs-ext` and `cap-primitives` projects are retained by their contributors |
+| [errno](https://github.com/lambda-fairy/rust-errno) (macOS binaries) | Copyright (c) 2014 Chris Wong |
+| [fs-set-times](https://github.com/bytecodealliance/fs-set-times) | Copyrights in the `fs-set-times` project are retained by their contributors |
 | [getopts](https://github.com/rust-lang/getopts) | Copyright (c) 2014 The Rust Project Developers |
+| [io-extras](https://github.com/sunfishcode/io-extras) | Copyrights in the `io-extras` project are retained by their contributors |
+| [io-lifetimes](https://github.com/sunfishcode/io-lifetimes) | Copyrights in the `io-lifetimes` project are retained by their contributors |
+| [ipnet](https://github.com/krisprice/ipnet) | Copyright 2017 Juniper Networks, Inc. |
 | [libc](https://github.com/rust-lang/libc) | Copyright (c) The Rust Project Developers |
 | [libsodium-sys-stable](https://github.com/jedisct1/libsodium-sys-stable) | Copyright (c) 2015 The sodiumoxide Developers, Copyright (c) 2019-2026 Frank Denis |
+| [linux-raw-sys](https://github.com/sunfishcode/linux-raw-sys) (Linux binaries) | Copyrights in the `linux-raw-sys` project are retained by their contributors |
+| [maybe-owned](https://github.com/rustonaut/maybe-owned) | Copyright (c) 2016 Philipp Korber |
 | [musl](https://musl.libc.org) (Linux binaries) | Copyright (c) 2005-2020 Rich Felker, et al. |
+| [once_cell](https://github.com/matklad/once_cell) (Linux binaries) | Aleksey Kladov |
 | [Rust standard library](https://github.com/rust-lang/rust) | The Rust Project contributors |
+| [rustix](https://github.com/bytecodealliance/rustix) (macOS and Linux binaries) | Copyrights in the `rustix` project are retained by their contributors |
+| [rustix-linux-procfs](https://github.com/sunfishcode/rustix-linux-procfs) (Linux binaries) | Copyrights in the `rustix-linux-procfs` project are retained by their contributors |
 | [unicode-width](https://github.com/unicode-rs/unicode-width) | Copyright (c) 2015 The Rust Project Developers |
-| [windows-sys](https://github.com/microsoft/windows-rs) (Windows binary) | Copyright (c) Microsoft Corporation |
+| [winapi-util](https://github.com/BurntSushi/winapi-util), parts of it inside winx (Windows binary) | Copyright (c) 2017 Andrew Gallant |
+| [windows-sys, windows-link](https://github.com/microsoft/windows-rs) (Windows binary) | Copyright (c) Microsoft Corporation |
 
 ```text
 Permission is hereby granted, free of charge, to any
@@ -63,6 +77,29 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+```
+
+## winx
+
+<https://github.com/sunfishcode/winx> (Windows binary), by Jakub Konka and Dan Gohman. Apache License 2.0,
+which is printed under prost, with this exception:
+
+```text
+--- LLVM Exceptions to the Apache 2.0 License ----
+
+As an exception, if, as a result of your compiling your source code, portions
+of this Software are embedded into an Object form of such source code, you
+may redistribute such embedded portions in such Object form without complying
+with the conditions of Sections 4(a), 4(b) and 4(d) of the License.
+
+In addition, if you combine or link compiled forms of this Software with
+software that is licensed under the GPLv2 ("Combined Software") and if a
+court of competent jurisdiction determines that the patent provision (Section
+3), the indemnity provision (Section 9) or other Section of the License
+conflicts with the conditions of the GPLv2, you may retroactively and
+prospectively choose to deem waived or otherwise exclude such Section(s) of
+the License, but only in their entirety and only with respect to the Combined
+Software.
 ```
 
 ## prost

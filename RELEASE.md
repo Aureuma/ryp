@@ -23,7 +23,8 @@ publishes it when a version tag arrives, if the tests and the benchmark pass. Ho
 | `ryp_X.Y.0_windows_amd64.tar.gz` | Windows |
 | `checksums.txt` | SHA-256 of every archive |
 
-Each archive has one folder with the binary, `LICENSE`, `THIRD-PARTY-NOTICES.md` and `README.md`.
+Each archive has one folder with the binary, `LICENSE`, `THIRD-PARTY-NOTICES.md` and `README.md`. Before the
+upload, the `build` job unpacks the archive, and encrypts, verifies and restores a small folder with its binary.
 
 ## Steps
 
@@ -37,8 +38,9 @@ Each archive has one folder with the binary, `LICENSE`, `THIRD-PARTY-NOTICES.md`
    ```
 
 2. Set the next `X.Y.0` in `Cargo.toml` and run `cargo build` to update `Cargo.lock`. Add
-   `## [vX.Y.0] - YYYY-MM-DD` (UTC) at the top of `CHANGELOG.md`. The text of this entry becomes
-   the release notes. If the linked libraries changed, update `THIRD-PARTY-NOTICES.md`.
+   `## [vX.Y.0] - YYYY-MM-DD` (UTC) at the top of `CHANGELOG.md`, or replace `Unreleased` with the
+   date if the entry is there already. The text of this entry becomes the release notes. If the
+   linked libraries changed, update `THIRD-PARTY-NOTICES.md`.
 
 3. Measure the release and the other tools on the maintainer's Mac. This updates the table in the README.
    It names a missing tool and how to install it. Close other programs first:
@@ -87,6 +89,24 @@ The `tap` job needs the secret `HOMEBREW_TAP_TOKEN` in this repository: a fine-g
 token for `Aureuma/homebrew-ryp` only, with read and write access to its contents. Without it, or when it
 has expired, the job fails after the release is out. Set the secret and rerun the failed job, or update the
 formula by hand as the README of the tap says.
+
+## Compatibility
+
+Every release keeps this contract. The `compatibility` job of `ci` tests it with the released programs, and
+the release needs that job.
+
+| Encrypted by | Read by | Result |
+|---|---|---|
+| rypt 0.8.0, ryp 0.10.0 | this release | the original bytes |
+| this release, a file or a stream | rypt 0.8.0, ryp 0.10.0 | the original bytes |
+| this release, a directory | ryp 0.11.0 or later | the directory |
+| this release, a directory | rypt 0.8.0, ryp 0.10.0 | the exact directory records, not a directory |
+
+- `tests/fixtures` and `tests/directory_vectors` never change.
+- If the job fails, stop the release. Never change the test to make it pass.
+- Say in the release notes which version a reader needs when a release adds something that older versions
+  cannot restore. [INTERNALS.md](INTERNALS.md#directories) has the format and
+  [directory-recovery.md](docs/directory-recovery.md) the way back for users.
 
 ## Benchmark check
 
