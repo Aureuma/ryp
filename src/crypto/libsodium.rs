@@ -312,7 +312,7 @@ impl CryptoSystem for LibSodiumCryptoSystem {
             crypto_pwhash(
                 output.as_mut_ptr(),
                 output.len() as u64,
-                password.as_ptr() as *const i8,
+                password.as_ptr().cast(),
                 password.len() as u64,
                 salt.as_ptr(),
                 u64::from(crypto_pwhash_OPSLIMIT_INTERACTIVE),
