@@ -1,86 +1,187 @@
-<!-- TODO: build badges -->
+# TerraBillion RYP
 
-# Rypt: versatile command-line encryption tool
- * Encrypt/decrypt files and streams using passwords, public/private key pairs and complex combinations of these.
- * Uses modern cryptographic primitives provided by [libsodium](https://libsodium.gitbook.io/doc/).  
- * Written in [Rust](https://www.rust-lang.org/), efficient and memory-safe programming language.
- * 100% Authenticated Encryption: any change to encrypted files would make them invalid.
- * Offline, standalone tool that does not depend on any commercial services / clouds.
- * Supports advanced use cases like multiple passwords/public keys, [key threshold schemes](https://en.wikipedia.org/wiki/Secret_sharing) and more.
- * Fast. ~1.1 Gb/s on a 2013 MacBook using AES256-GCM algorithm. Usually I/O bandwidth is the limiting factor.
- * Easy to use at both beginner and advanced level (see examples below).
- * Lightweight, single-binary distribution: ~1 Mb binary size; <10 Mb memory used (except as required by password derivation functions).
- * Operating System Support: x86 Linux, MacOS, Windows.
- * Open source, MIT license.
+[![ci](https://github.com/SHi-ON/ryp/actions/workflows/ci.yml/badge.svg)](https://github.com/SHi-ON/ryp/actions/workflows/ci.yml)
 
-## Examples
-```bash
-$ # Basic use case: encrypt/decrypt file with a password
-$ rypt secret-interview.mp4 
-Enter password: 
-Confirm password: 
+RYP by TerraBillion is a command-line tool, `ryp`, that encrypts files and streams with passwords,
+key pairs, or combinations of them such as any two of three passwords.
 
-secret-interview.mp4 -> secret-interview.mp4.rypt (1/1)
+- Works offline, as a single binary, on macOS, Linux and Windows.
+- Uses [libsodium](https://doc.libsodium.org/) for all cryptography: ChaCha20-Poly1305 or
+  AES-256-GCM for the data, Argon2id for passwords, X25519 for key pairs.
+- Authenticates everything. A changed, reordered or cut file fails to decrypt.
+- Reads and writes the file format of rypt 0.8.0, the tool it is based on.
+
+RYP has had no independent security audit. Read [Security](#security) before you rely on it.
+
+## Installation
+
+With [Homebrew](https://brew.sh), on macOS or Linux:
+
+```sh
+brew install shi-on/terrabillion/ryp
+```
+
+Other ways:
+
+- **Binary**: download the archive for your system from the
+  [releases](https://github.com/SHi-ON/ryp/releases), check it against `checksums.txt`, and put
+  `ryp` in your `PATH`.
+- **Cargo**, with [Rust](https://rustup.rs) and a C compiler:
+
+  ```sh
+  cargo install --locked --git https://github.com/SHi-ON/ryp
+  ```
+
+- **Source**:
+
+  ```sh
+  git clone https://github.com/SHi-ON/ryp
+  cd ryp
+  cargo install --locked --path .
+  ```
+
+## Usage
+
+Encrypt a file with a password, then decrypt it:
+
+```console
+$ ryp interview.mp4
+Enter password:
+Confirm password:
+
+interview.mp4 -> interview.mp4.ryp (1/1)
    100.0 %       1.46 GiB     310.18 MiB/s   ETA  0:00s
 
-Remove original file(s)? [y/N]: y
+Remove original file(s)? [y/N]: n
 
-$ rypt -d secret-interview.mp4.rypt 
-Enter password: 
+$ ryp -d interview.mp4.ryp
+```
 
-secret-interview.mp4.rypt -> secret-interview.mp4 (1/1)
-   100.0 %       1.46 GiB     320.48 MiB/s   ETA  0:00s
+Use a key pair. Anyone with the `.pub` file can encrypt, only the private key decrypts:
 
-Remove original file(s)? [y/N]: y
-
-$ # Advanced examples: generate public/private key pair
-$ rypt -g recipient-key
+```console
+$ ryp -g recipient-key
 Keypair 1/1:
     Public key: 8bF9648A4C7705E3276795901819Dfe734fa62Df587CF7dB27a17D6FD0d5012c
     Public key file: recipient-key.pub
     Private key file: recipient-key
 
-$ # Upload a public-key-encrypted compressed archive to S3
-$ tar c . | xz | rypt --public-key recipient-key.pub | aws s3 cp - s3://mybucket/archive.xz.rypt
-
-$ # Then download it, decrypt and unpack
-$ aws s3 cp s3://mybucket/archive.xz.rypt - | rypt -d --private-key recipient-key | xz -d | tar x
-
-$ # More advanced examples: encrypt a note from stdin using an any-2-out-of-3 passwords threshold scheme
-$ rypt -p -p -p --key-threshold 2 > encrypted.rypt
-Enter password: 
-Confirm password: 
-
-Enter password: 
-Confirm password: 
-
-Enter password: 
-Confirm password: 
-
-(stdin) -> (stdout) (1/1)
-This is a secret message.
-^D
-$ ./rypt -d -p -p -s encrypted.rypt
-Enter password: 
-
-Enter password: 
-
-encrypted.rypt -> (stdout) (1/1)
-This is a secret message.
-
+$ tar c . | xz | ryp --public-key recipient-key.pub > archive.tar.xz.ryp
+$ ryp -d --private-key recipient-key < archive.tar.xz.ryp | xz -d | tar x
 ```
 
-## Installation
-### Download binary
-See the [Releases](https://github.com/ashtuchkin/rypt/releases) section.
+Require any two of three passwords:
 
-### From source
- 1. Install Rust: https://www.rust-lang.org/tools/install
- 2. `cargo install rypt`
+```console
+$ ryp -p -p -p --key-threshold 2 plan.txt
+$ ryp -d -p -p plan.txt.ryp
+```
 
-## Why not use existing tools?
- * PGP: Large installation; cumbersome (--symmetric?); old algorithms (AES128 in CFB mode); slow (TODO: numbers); no proper password derivation, no full-file authentication.
- * OpenSSL: too low-level; TODO.
- * Keybase: No password-based encryption, depends on having an account at a commercial service; TODO.
- * Archivers like zip, 7z, winrar: old algorithms, not stream-friendly, no public key crypto; TODO.
+Group keys. This file opens with the master password alone, or with both of the others:
 
+```console
+$ ryp --password-named master -\( -a --password-named alice --password-named bob -\) plan.txt
+```
+
+Scripts can pass passwords with `--password-file`, one per line, and should choose `--keep-inputs`
+or `--discard-inputs` instead of answering the question at the end.
+
+| Option | Meaning |
+|---|---|
+| `-e`, `-d`, `-g` | encrypt (default), decrypt, make key pairs |
+| `-s` | stream one input to standard output. This is the default without a file name |
+| `-S SUFFIX` | use another file suffix than `.ryp` |
+| `-K`, `-D` | keep or delete the original files on success |
+| `-f` | turn safety checks into warnings, and overwrite existing files |
+| `--fast` | use AES-256-GCM. Needs a CPU with AES instructions, for encryption and decryption |
+| `-v`, `-q` | print more or less |
+
+`ryp --help` lists all options. The exit code is 0 on success and 1 if anything failed.
+
+## Files from rypt
+
+RYP continues [rypt](https://github.com/ashtuchkin/rypt) 0.8.0 under a new name. The commands and
+options are the same, and so is the file format:
+
+- `ryp -d file.rypt` decrypts files made by rypt, without extra options. Existing key files work too.
+- rypt 0.8.0 decrypts files made by RYP with `rypt -d -S ryp file.ryp`.
+- New files end in `.ryp`. Use `-S rypt` to keep the old suffix.
+
+Every change is tested against the original program in both directions. [INTERNALS.md](INTERNALS.md)
+describes the format.
+
+## Security
+
+RYP is adapted from a third-party tool that had been unmaintained since 2019. Neither the original nor
+RYP has been audited. Its limits:
+
+- **The sender is not proven.** Anyone with your public key can make a file you can decrypt. A
+  file encrypted for a key pair carries no signature.
+- **Private key files are not encrypted.** RYP makes them readable only by you on macOS and Linux.
+  Protect them, or encrypt them with a password.
+- **A stream is checked chunk by chunk** (about 1 MiB each). With `ryp -d | program`, the program
+  receives verified data before RYP has seen the end of the file. Check the exit code of `ryp` before
+  you trust that nothing is missing. In file mode a failed output is deleted.
+- **The size of the file is visible**, and so is how many keys it has and how they are combined.
+- **Password strength is up to you.** Argon2id slows guessing down, with 64 MiB of memory per
+  guess, but does not save a weak password. RYP does not warn about one.
+- **Deleting originals is ordinary deletion.** The data may still be recoverable from the disk.
+- **Secrets are not locked in memory** and could reach the swap file.
+- **Key pairs are not safe against a future quantum computer.** Passwords and symmetric keys do not
+  have this problem.
+
+Report a vulnerability privately through
+[GitHub](https://github.com/SHi-ON/ryp/security/advisories/new).
+
+## Other tools
+
+For one password or a few recipients, we recommend [age](https://github.com/FiloSottile/age). It is
+simpler, has an [open specification](https://c2sp.org/age) with several implementations, and is widely
+used. RYP is for what age does not offer: thresholds, required combinations and groups of keys.
+
+| Tool | Difference |
+|---|---|
+| [GnuPG](https://www.gnupg.org/documentation/manuals/gnupg/OpenPGP-Options.html) | `gpg --symmetric` uses CFB mode with an integrity check at the very end by default. Authenticated chunks (OCB) are optional. |
+| [`openssl enc`](https://docs.openssl.org/master/man1/openssl-enc) | Does not support authenticated encryption, as its manual states. A changed file can decrypt to wrong data without an error. |
+| [7-Zip](https://7-zip.org/7z.html) | Uses AES-256-CBC without authentication, and is an archiver, not a stream tool. |
+| [saltpack](https://saltpack.org) (Keybase) | A similar authenticated chunk format, made for messages between Keybase users. |
+
+Speed for one 256 MiB file with a key, best of three runs on an Apple M5 Ultra, December 2026:
+
+| Tool | Version | Data authenticated | Encrypt, MiB/s | Decrypt, MiB/s |
+|---|---|---|--:|--:|
+| `ryp` | 0.9.0 | yes | 790 | 791 |
+| `ryp --fast` | 0.9.0 | yes | 7894 | 6703 |
+| `age` | v1.4.0 | yes | 1083 | 1074 |
+| `gpg -c` | 2.5.24 | at the end | 224 | 248 |
+| `openssl enc` | 4.1.1 | no | 1754 | 2363 |
+
+`gpg` and `openssl` ran with a password, whose derivation is part of their time. In RYP each password
+adds about 40 ms on this machine. Measure your own with `cargo bench --bench throughput`.
+
+## Development
+
+```sh
+cargo test
+cargo bench --bench throughput
+```
+
+The pinned Rust version installs itself through [rustup](https://rustup.rs).
+[tests/README.md](tests/README.md) says what is tested, [RELEASE.md](RELEASE.md) how a release is made,
+and [CHANGELOG.md](CHANGELOG.md) what changed.
+
+## Credits and license
+
+Based on [rypt](https://github.com/ashtuchkin/rypt) by Alexander Shtuchkin (Ashtuchkin), now
+maintained by TerraBillion. The original had been unmaintained for about seven years when
+TerraBillion took custody of this copy in December 2026. The original author is not involved in RYP,
+so please report problems here.
+
+This repository starts from rypt commit
+[`6cfe9ad1908f3563d2af954fd952c2f906cae8e8`](https://github.com/ashtuchkin/rypt/tree/6cfe9ad1908f3563d2af954fd952c2f906cae8e8)
+of November 25, 2019. The import left out the old CI configuration and two files of notes. The
+[history before it](https://github.com/ashtuchkin/rypt/commits/6cfe9ad1908f3563d2af954fd952c2f906cae8e8)
+is in the original repository.
+
+[MIT license](LICENSE), copyright (c) 2019 Alexander Shtuchkin. The binaries include
+[third-party libraries](THIRD-PARTY-NOTICES.md).
