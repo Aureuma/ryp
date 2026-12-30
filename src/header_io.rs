@@ -1,7 +1,7 @@
 use std::convert::TryInto;
 use std::io::{Read, Write};
 
-use failure::{ensure, Fallible};
+use anyhow::ensure;
 
 pub const MAX_HEADER_LEN: usize = 16 * 1024 * 1024; // 16 Mb; to protect from memory pressure.
 const FILE_SIGNATURE_LEN: usize = 4;
@@ -32,7 +32,7 @@ File structure:
 read_header() reads everything up until the first chunk; write_header() writes it.
 */
 
-pub fn read_header(reader: &mut dyn Read) -> Fallible<(Vec<u8>, usize)> {
+pub fn read_header(reader: &mut dyn Read) -> anyhow::Result<(Vec<u8>, usize)> {
     // 1. Read constant-length pre-header with file signature and header length.
     let mut pre_header = [0u8; PREHEADER_LEN];
     reader.read_exact(&mut pre_header)?;
@@ -64,7 +64,7 @@ pub fn read_header(reader: &mut dyn Read) -> Fallible<(Vec<u8>, usize)> {
     Ok((buffer, PREHEADER_LEN + header_len + header_padding))
 }
 
-pub fn write_header(writer: &mut dyn Write, serialized_header: &[u8]) -> Fallible<()> {
+pub fn write_header(writer: &mut dyn Write, serialized_header: &[u8]) -> anyhow::Result<()> {
     // 1. Check header length is not too large.
     let header_len = serialized_header.len();
     ensure!(
@@ -80,7 +80,7 @@ pub fn write_header(writer: &mut dyn Write, serialized_header: &[u8]) -> Fallibl
     writer.write_all(&pre_header)?;
 
     // 3. Write header.
-    writer.write_all(&serialized_header)?;
+    writer.write_all(serialized_header)?;
 
     // 4. Write zero padding.
     let header_padding = padding_len(header_len, FILE_ALIGNMENT);

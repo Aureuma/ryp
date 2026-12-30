@@ -1,8 +1,8 @@
 use std::io::{ErrorKind, Read, Write};
 use std::thread;
 
-use crossbeam_channel::{Receiver, SendError, Sender};
-use failure::{bail, Fallible};
+use anyhow::{Context, bail};
+use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
 
 use crate::{Reader, Writer};
 
@@ -23,7 +23,7 @@ pub struct ChunkConfig {
 
 pub trait StreamConverter: Send {
     fn get_chunk_config(&self) -> ChunkConfig;
-    fn convert_chunk(&mut self, chunk: Chunk) -> Fallible<Chunk>;
+    fn convert_chunk(&mut self, chunk: Chunk) -> anyhow::Result<Chunk>;
 }
 
 /// This function reads data from input_stream, converts it using stream_converter and then writes
@@ -55,17 +55,17 @@ pub fn convert_stream(
     output_stream: Writer,
     chunk_size: usize,
     progress_cb: &mut dyn FnMut(usize),
-) -> Fallible<()> {
+) -> anyhow::Result<()> {
     let ChunkConfig {
         input_chunk_asize,
         output_chunk_asize,
     } = stream_converter.get_chunk_config();
 
     // Channels between worker threads.
-    let (initial_sender, read_receiver) = crossbeam_channel::unbounded();
-    let (read_sender, codec_receiver) = crossbeam_channel::bounded(1);
-    let (codec_sender, write_receiver) = crossbeam_channel::bounded(1);
-    let (write_sender, final_receiver) = crossbeam_channel::unbounded();
+    let (initial_sender, read_receiver) = channel();
+    let (read_sender, codec_receiver) = sync_channel(1);
+    let (codec_sender, write_receiver) = sync_channel(1);
+    let (write_sender, final_receiver) = channel();
 
     // Spawn worker threads
     let reader_thread = thread::Builder::new()
@@ -131,22 +131,15 @@ pub fn convert_stream(
                 // Successful termination
                 Ok(_) => {}
 
-                Err(e) => match e.downcast::<SendError<Chunk>>() {
-                    // SendError<Chunk> is not a error - it's an early termination sign; skip it.
-                    Ok(_) => {}
-
-                    // Add context to a valid error that happened in the thread.
-                    Err(err) => {
-                        let message = format!("{} error: {}", operation, err);
-                        return Err(err.context(message).into());
-                    }
-                },
+                Err(e) => {
+                    return Err(e).with_context(|| format!("{} error", operation));
+                }
             },
 
             // Handle thread panic. Theoretically we can extract the message via Any::downcast
             // (payload is usually a &str or String), but it will be written to stderr by default
             // panic handler anyway, so we don't bother.
-            Err(_) => bail!("{} thread panic", operation.to_string()),
+            Err(_) => bail!("{} thread panic", operation),
         }
     }
 
@@ -156,8 +149,8 @@ pub fn convert_stream(
 fn read_stream(
     mut input_stream: Reader,
     input: Receiver<Chunk>,
-    output: Sender<Chunk>,
-) -> Fallible<()> {
+    output: SyncSender<Chunk>,
+) -> anyhow::Result<()> {
     let mut last_byte = None;
     for mut chunk in input {
         // Allocate space to read one more byte than the chunk size to detect EOF (final chunk).
@@ -180,7 +173,9 @@ fn read_stream(
                         // Reached end of stream. Send the last chunk and exit.
                         chunk.buffer.truncate(read_ptr);
                         chunk.is_last_chunk = true;
-                        output.send(chunk)?;
+                        if output.send(chunk).is_err() {
+                            return Ok(());
+                        }
                         return Ok(());
                     }
                 }
@@ -196,7 +191,9 @@ fn read_stream(
         // Stream has more data; keep the last byte and send the chunk to the pipeline
         last_byte = chunk.buffer.pop();
         chunk.is_last_chunk = false;
-        output.send(chunk)?;
+        if output.send(chunk).is_err() {
+            return Ok(());
+        }
     }
 
     // NOTE: This can happen if later stages in the pipeline fail and we forcefully close incoming
@@ -207,10 +204,12 @@ fn read_stream(
 fn convert_chunks(
     mut stream_converter: Box<dyn StreamConverter>,
     input: Receiver<Chunk>,
-    output: Sender<Chunk>,
-) -> Fallible<()> {
+    output: SyncSender<Chunk>,
+) -> anyhow::Result<()> {
     for chunk in input {
-        output.send(stream_converter.convert_chunk(chunk)?)?;
+        if output.send(stream_converter.convert_chunk(chunk)?).is_err() {
+            return Ok(());
+        }
     }
     Ok(())
 }
@@ -219,13 +218,15 @@ fn write_stream(
     mut output_stream: Writer,
     input: Receiver<Chunk>,
     output: Sender<Chunk>,
-) -> Fallible<()> {
+) -> anyhow::Result<()> {
     for chunk in input {
         output_stream.write_all(&chunk.buffer)?;
         if chunk.is_last_chunk {
             output_stream.flush()?;
         }
-        output.send(chunk)?;
+        if output.send(chunk).is_err() {
+            return Ok(());
+        }
     }
     Ok(())
 }

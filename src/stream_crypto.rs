@@ -1,10 +1,10 @@
 use std::convert::TryInto;
 
-use failure::{Fallible, ResultExt};
+use anyhow::bail;
 
 use crate::crypto::{
-    AEADKey, AEADMac, AEADNonce, CryptoSystem, HashOutput, AEAD_MAC_LEN, AEAD_NONCE_LEN,
-    HASH_OUTPUT_LEN,
+    AEAD_MAC_LEN, AEAD_NONCE_LEN, AEADKey, AEADMac, AEADNonce, CryptoSystem, HASH_OUTPUT_LEN,
+    HashOutput,
 };
 use crate::stream_pipeline::{Chunk, ChunkConfig, StreamConverter};
 
@@ -42,7 +42,7 @@ impl StreamConverter for CryptoSystemAEADCodec {
         }
     }
 
-    fn convert_chunk(&mut self, mut chunk: Chunk) -> Fallible<Chunk> {
+    fn convert_chunk(&mut self, mut chunk: Chunk) -> anyhow::Result<Chunk> {
         let mut authed_data = [0u8; HASH_OUTPUT_LEN + 1];
         authed_data[..HASH_OUTPUT_LEN].copy_from_slice(&self.header_hash);
         authed_data[HASH_OUTPUT_LEN] = chunk.is_last_chunk as u8;
@@ -52,6 +52,9 @@ impl StreamConverter for CryptoSystemAEADCodec {
 
         if self.is_encrypting {
             chunk.buffer.resize(chunk.buffer.len() + AEAD_MAC_LEN, 0);
+        }
+        if !self.is_encrypting && chunk.buffer.len() < AEAD_MAC_LEN {
+            bail!("Encrypted data is corrupt");
         }
         let message_len = chunk.buffer.len() - AEAD_MAC_LEN;
         let (message, mac) = chunk.buffer.split_at_mut(message_len);
@@ -63,11 +66,40 @@ impl StreamConverter for CryptoSystemAEADCodec {
         } else {
             self.cryptosys
                 .aead_decrypt(message, &authed_data, &self.payload_key, &nonce, mac)
-                .with_context(|_| "Encrypted data is corrupt")?;
+                .map_err(|_| anyhow::anyhow!("Encrypted data is corrupt"))?;
         }
         if !self.is_encrypting {
             chunk.buffer.truncate(message_len);
         }
         Ok(chunk)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::crypto::instantiate_crypto_system;
+
+    #[test]
+    fn truncated_last_chunk_is_error_not_panic() {
+        let cryptosys = instantiate_crypto_system(Default::default()).unwrap();
+        let mut codec = CryptoSystemAEADCodec::new(
+            cryptosys,
+            &AEADKey::default(),
+            &HashOutput::default(),
+            false,
+        );
+        for len in [0usize, 1, AEAD_MAC_LEN - 1] {
+            let chunk = Chunk {
+                buffer: vec![0u8; len],
+                is_last_chunk: true,
+                chunk_idx: 0,
+            };
+            let err = codec.convert_chunk(chunk).unwrap_err();
+            assert!(
+                format!("{err:#}").contains("Encrypted data is corrupt"),
+                "{err:#}"
+            );
+        }
     }
 }

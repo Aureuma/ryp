@@ -1,6 +1,5 @@
 use crate::crypto::{AEADKey, PrivateKey, PublicKey};
 
-// TODO: is it even a credential? Maybe rename?
 #[derive(Debug, PartialEq, Clone)]
 pub struct ComplexCredential {
     pub sub_creds: Vec<(usize, Credential)>,
