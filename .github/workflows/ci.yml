@@ -1,0 +1,72 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# github.workflow is the caller's name in a reusable run, so a release never shares a group with ci.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.workflow == 'ci' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Installs exactly the version and components in rust-toolchain.toml.
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build --locked --all-targets
+      - run: cargo test --locked
+      - run: cargo run --locked -- --version
+
+  # Exchanges files in both directions with the last binary the original author released.
+  compatibility:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ORIGINAL: rypt-v0.8.0-linux-x86_64
+      ORIGINAL_SHA256: f40d4f214f9a1f566b08d256fbfbd3c05fdaa7f1495a35a440a17fdc3dcd5255
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLO --retry 5 "https://github.com/ashtuchkin/rypt/releases/download/v0.8.0/$ORIGINAL.tar.gz"
+          echo "$ORIGINAL_SHA256  $ORIGINAL.tar.gz" | sha256sum -c
+          tar xzf "$ORIGINAL.tar.gz"
+          echo "RYPT_ORIGINAL=$RUNNER_TEMP/$ORIGINAL/rypt" >> "$GITHUB_ENV"
+      - run: cargo test --locked --release --test differential_tests -- --ignored
+      - run: cargo bench --locked --bench throughput -- --smoke
