@@ -2,7 +2,7 @@
 #![allow(clippy::type_complexity)]
 #![deny(bare_trait_objects)]
 
-mod cancel;
+pub mod cancel;
 pub mod cli;
 pub mod commands;
 mod credentials;

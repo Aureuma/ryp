@@ -200,7 +200,7 @@ fn convert_with<S: Sink>(
             (writer_thread.join(), "Writing"),
         ])
     })?;
-    ensure!(!cancel::requested(), "Interrupted");
+    cancel::check()?;
 
     // Process and re-raise any errors/panics in worker threads. We expect at most one real error to
     // happen in the vast majority of cases, so just return the first one. The writer comes last, because

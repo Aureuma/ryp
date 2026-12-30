@@ -24,7 +24,8 @@ pub struct OpenDir {
 
 impl OpenDir {
     fn child_path(&self, name: &str) -> String {
-        [&self.path, name].join(MAIN_SEPARATOR.encode_utf8(&mut [0; 4]))
+        [self.path.as_str(), &printable(name.as_ref())]
+            .join(MAIN_SEPARATOR.encode_utf8(&mut [0; 4]))
     }
 }
 
@@ -265,7 +266,7 @@ impl Walker {
             ensure!(
                 child_path_bytes(path_bytes, text) <= limits.path_bytes,
                 "The path of '{}' in '{}' is longer than {} bytes",
-                text,
+                printable(&name),
                 dir.path,
                 limits.path_bytes
             );
@@ -364,7 +365,7 @@ impl Iterator for Walker {
         if self.stack.is_empty() {
             return None;
         }
-        let event = self.step();
+        let event = crate::cancel::check().and_then(|()| self.step());
         if event.is_err() {
             self.stack.clear();
         }

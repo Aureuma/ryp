@@ -16,6 +16,7 @@ use super::policy::Policy;
 use super::pool::Pool;
 use super::prepare::Slab;
 use super::window::{Gate, Pass};
+use crate::cancel;
 use crate::platform;
 
 struct Folder {
@@ -56,7 +57,7 @@ impl Place {
     }
 
     fn close(&self, file: File) -> anyhow::Result<()> {
-        platform::close_file(file).with_context(|| format!("Error writing '{}'", self.path()))
+        platform::finish_tree_file(file).with_context(|| format!("Error writing '{}'", self.path()))
     }
 }
 
@@ -130,6 +131,7 @@ impl RestoreSink {
 
 impl TreeSink for RestoreSink {
     fn enter(&mut self, name: &str) -> anyhow::Result<()> {
+        cancel::check()?;
         let place = self.place(name);
         let dir = platform::create_private_dir(&place.parent.dir, name.as_ref())
             .map_err(|error| place.explain(error))?;
@@ -141,6 +143,7 @@ impl TreeSink for RestoreSink {
     }
 
     fn file(&mut self, name: &str, size: u64) -> anyhow::Result<()> {
+        cancel::check()?;
         let place = self.place(name);
         self.current = if self.pool.is_some() && size <= self.small_file as u64 {
             let size = size as usize;

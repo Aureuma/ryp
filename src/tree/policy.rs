@@ -26,6 +26,9 @@ pub struct Policy {
     pub credits: Credits,
 }
 
+/// More only wait for the locks of the filesystem.
+const MAX_WORKERS: usize = 4;
+
 impl Policy {
     /// `default_workers` is the number that was measured to be useful for this direction.
     /// `RYP_TREE_WORKERS` overrides it in tests and benchmarks.
@@ -35,6 +38,7 @@ impl Policy {
         let workers = std::env::var("RYP_TREE_WORKERS")
             .ok()
             .and_then(|workers| workers.parse().ok())
+            .map(|workers: usize| workers.min(MAX_WORKERS))
             .unwrap_or(if cores == 1 { 0 } else { default_workers });
         let roomy = handles >= REQUIRED_HANDLES + HANDLES;
         Policy::with_workers(if roomy { workers } else { 0 })

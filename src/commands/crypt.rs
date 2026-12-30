@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, bail, ensure};
+use anyhow::{Context, anyhow, bail, ensure};
 
 use crate::commands::plan::restored_path;
 use crate::commands::{
@@ -10,7 +10,7 @@ use crate::commands::{
 use crate::errors::CompositeError;
 use crate::header_crypto::{DecryptedHeader, decrypt_header, encrypt_header};
 use crate::header_io::{read_header, write_header};
-use crate::io_streams::InputStream;
+use crate::io_streams::{InputStream, Original};
 use crate::output::{Publish, StagedFile, StagedTree, Target};
 use crate::platform;
 use crate::progress::{self, ProgressPrinter};
@@ -26,15 +26,14 @@ use crate::tree::{Discard, LIMITS, TreeSink, TreeStats};
 use crate::ui::UI;
 use crate::{Reader, Writer, cancel};
 
-const ENCRYPT_WORKERS: usize = 2;
-const RESTORE_WORKERS: usize = 2;
-
-type Cleanup = Box<dyn FnOnce() -> anyhow::Result<()>>;
+/// More do not help with the locks of the filesystems, and fewer lose on many small files.
+const WORKERS: usize = 4;
 
 /// A regular file that may be deleted after its job has succeeded.
 struct Removable {
-    path: PathBuf,
-    remove: Cleanup,
+    original: Original,
+    /// What replaces it.
+    output: PathBuf,
 }
 
 pub fn crypt_streams(
@@ -78,11 +77,18 @@ pub fn crypt_streams(
 
         if cancel::requested() {
             // Neither the remaining inputs nor any deletion.
+            if errors.is_empty() {
+                let err = anyhow!(
+                    "Interrupted after an output was complete. The rest was skipped and all original files are kept"
+                );
+                ui.print_error(&err).ok();
+                errors.push(err);
+            }
             return Err(CompositeError { errors }.into());
         }
     }
 
-    remove_inputs(removables, total, opts, ui)?;
+    remove_inputs(removables, total, opts, ui, &mut errors)?;
     if errors.is_empty() {
         Ok(())
     } else {
@@ -95,6 +101,7 @@ fn remove_inputs(
     total: usize,
     opts: &CryptOptions,
     ui: &dyn UI,
+    errors: &mut Vec<anyhow::Error>,
 ) -> anyhow::Result<()> {
     if removables.is_empty() {
         return Ok(());
@@ -103,13 +110,15 @@ fn remove_inputs(
         InputCleanupPolicy::KeepFiles => false,
         InputCleanupPolicy::DeleteFiles => true,
         InputCleanupPolicy::PromptUser => {
+            // Everything is complete, so Ctrl-C can end the program and nothing is deleted.
+            cancel::stop_listening();
             if removables.len() < total {
                 ui.println(
                     0,
                     "Only these files can be removed. Folders, their archives and failed inputs are kept.",
                 )?;
                 for removable in &removables {
-                    ui.println(0, &format!("   {}", show(&removable.path)))?;
+                    ui.println(0, &format!("   {}", show(removable.original.path())))?;
                 }
             }
             ui.read_prompt_bool(0, "Remove original file(s)?", false)?
@@ -118,9 +127,13 @@ fn remove_inputs(
     };
     if should_remove {
         for removable in removables {
-            (removable.remove)()
-                .or_else(|err| ui.print_error(&err))
-                .ok();
+            if cancel::requested() {
+                bail!("Interrupted. The remaining original files are kept");
+            }
+            if let Err(err) = removable.original.delete(&removable.output) {
+                ui.print_error(&err).ok();
+                errors.push(err);
+            }
         }
     }
     Ok(())
@@ -140,8 +153,14 @@ fn authenticate_all(
             continue;
         };
         let input = InputStream::File { path: path.clone() };
-        let result = input
-            .open(opts.force)
+        // A named pipe could only be read once.
+        let regular = std::fs::metadata(path).map_or(true, |metadata| metadata.is_file());
+        let result = if regular {
+            input.open(opts.force)
+        } else {
+            Err(anyhow!("Not a regular file"))
+        };
+        let result = result
             .and_then(|(mut reader, _)| open_header(&mut reader, credentials))
             .and_then(|(header, _)| refuse_discarding(&header));
         if let Err(err) = result {
@@ -177,6 +196,26 @@ fn show(path: &Path) -> String {
     printable(path.as_os_str())
 }
 
+/// Nothing but a signal ends the wait for a named pipe, so Ctrl-C ends the program at once. An unfinished
+/// output then stays behind.
+fn stop_listening_if_input_can_block(path: &Path) {
+    if std::fs::metadata(path).is_ok_and(|metadata| !metadata.is_file()) {
+        cancel::stop_listening();
+    }
+}
+
+fn can_block(original: &Option<Original>) -> bool {
+    original.as_ref().is_some_and(Original::can_block)
+}
+
+/// The file that a job makes, if any.
+fn saved_as(destination: &Destination) -> Option<PathBuf> {
+    match destination {
+        Destination::Encrypted { path } | Destination::Decrypted { path, .. } => Some(path.clone()),
+        Destination::Stdout(_) | Destination::Nothing => None,
+    }
+}
+
 /// Where converted bytes go: a stream, or a file that appears only when it is complete.
 enum Output {
     Stream(Writer),
@@ -184,14 +223,16 @@ enum Output {
 }
 
 impl Output {
-    fn stage(path: &Path, how: Publish) -> anyhow::Result<Output> {
+    fn stage(path: &Path, how: Publish, input_can_block: bool) -> anyhow::Result<Output> {
         let target = Target::open(path)?;
         ensure!(
             how == Publish::ReplaceFile || !target.exists()?,
             "Error creating '{}': File exists",
             show(path)
         );
-        cancel::listen();
+        if !input_can_block {
+            cancel::listen();
+        }
         Ok(Output::File(StagedFile::create(target)?, how))
     }
 
@@ -321,11 +362,15 @@ impl Runner<'_> {
         self.print_header(&mut printer, &path, destination.as_ref().ok());
         let destination = destination?;
 
-        let (input, size, cleanup) = input.open_with_cleanup_cb(self.opts.force)?;
+        stop_listening_if_input_can_block(&path);
+        let (input, size, original) = input.open_original(self.opts.force)?;
         printer.set_filesize(size);
+        let saved_as = saved_as(&destination);
         let mut output = match destination {
             Destination::Stdout(output) => Output::Stream(output.open(self.opts.force)?),
-            Destination::Encrypted { path } => Output::stage(&path, self.file_publication())?,
+            Destination::Encrypted { path } => {
+                Output::stage(&path, self.file_publication(), can_block(&original))?
+            }
             _ => unreachable!("not a destination of an encryption"),
         };
 
@@ -336,10 +381,35 @@ impl Runner<'_> {
             printer.print_progress(bytes)
         });
         output.settle(converted, self.ui)?;
-        Ok(cleanup.map(|cleanup| Removable {
-            path,
-            remove: Box::new(cleanup),
-        }))
+        self.removable(original, saved_as)
+    }
+
+    /// The input that may be deleted after a successful job.
+    fn removable(
+        &self,
+        original: Option<Original>,
+        output: Option<PathBuf>,
+    ) -> anyhow::Result<Option<Removable>> {
+        let (Some(mut original), Some(output)) = (original, output) else {
+            return Ok(None);
+        };
+        if original.is_unchanged()? {
+            return Ok(Some(Removable { original, output }));
+        }
+        let message = format!(
+            "'{}' changed while it was read, so '{}' can contain a mixture. The original is kept. Run ryp again when no program writes to it",
+            show(original.path()),
+            show(&output)
+        );
+        ensure!(
+            !matches!(
+                self.opts.input_cleanup_policy,
+                InputCleanupPolicy::DeleteFiles
+            ),
+            message
+        );
+        self.ui.println(0, &format!("Warning: {message}."))?;
+        Ok(None)
     }
 
     fn encrypt_tree(
@@ -357,9 +427,9 @@ impl Runner<'_> {
         let target = Target::open(archive)?;
         let stage_parent = platform::stamp_dir(&target.parent)?.id;
         drop(target);
-        let mut output = Output::stage(archive, Publish::NoReplace)?;
+        let mut output = Output::stage(archive, Publish::NoReplace, false)?;
         let walker = Walker::new(root, path, LIMITS, Some(stage_parent))?;
-        let (reader, encoded) = TreeReader::new(walker, Policy::new(ENCRYPT_WORKERS))?;
+        let (reader, encoded) = TreeReader::new(walker, Policy::new(WORKERS))?;
 
         let (header, codec, chunk_size) = encrypt_header(opts, PayloadKind::DirectoryV1)?;
         let mut writer = output.writer()?;
@@ -373,9 +443,9 @@ impl Runner<'_> {
         printer.finish(&progress::encrypted_summary(&encoded.stats));
         if encoded.files_with_extra_streams > 0 {
             self.ui.println(
-                0,
+                -1,
                 &format!(
-                    "Warning: {} of the files have a resource fork or alternate data streams. ryp keeps only the normal content.",
+                    "Warning: ryp keeps only the normal content of files. Files that also have a resource fork or alternate data streams: {}",
                     encoded.files_with_extra_streams
                 ),
             )?;
@@ -396,17 +466,18 @@ impl Runner<'_> {
         }
         let destination = job.destination?;
 
+        stop_listening_if_input_can_block(&path);
         // Nothing is created before the header is authenticated and tells what to create.
-        let mut cleanup = None;
-        let opened =
-            input
-                .open_with_cleanup_cb(self.opts.force)
-                .and_then(|(mut input, size, remove)| {
-                    cleanup = remove;
-                    printer.set_filesize(size);
-                    let (header, bytes) = open_header(&mut input, opts)?;
-                    Ok((input, header, bytes))
-                });
+        let mut original = None;
+        let saved_as = saved_as(&destination);
+        let opened = input
+            .open_original(self.opts.force)
+            .and_then(|(mut input, size, opened)| {
+                original = opened;
+                printer.set_filesize(size);
+                let (header, bytes) = open_header(&mut input, opts)?;
+                Ok((input, header, bytes))
+            });
         let (input, header, header_bytes) = match opened {
             Ok(opened) => opened,
             Err(err) => {
@@ -419,11 +490,15 @@ impl Runner<'_> {
             PayloadKind::RawBytes => {
                 self.print_header(&mut printer, &path, Some(&destination));
                 printer.print_progress(header_bytes);
-                self.decrypt_file(printer, &path, input, header, destination)?;
-                Ok(cleanup.map(|cleanup| Removable {
-                    path,
-                    remove: Box::new(cleanup),
-                }))
+                self.decrypt_file(
+                    printer,
+                    &path,
+                    input,
+                    header,
+                    destination,
+                    can_block(&original),
+                )?;
+                self.removable(original, saved_as)
             }
             PayloadKind::DirectoryV1 => {
                 ensure!(
@@ -443,10 +518,13 @@ impl Runner<'_> {
         input: Reader,
         header: DecryptedHeader,
         destination: Destination,
+        input_can_block: bool,
     ) -> anyhow::Result<()> {
         let mut output = match destination {
             Destination::Stdout(output) => Output::Stream(output.open(self.opts.force)?),
-            Destination::Decrypted { path, .. } => Output::stage(&path, self.file_publication())?,
+            Destination::Decrypted { path, .. } => {
+                Output::stage(&path, self.file_publication(), input_can_block)?
+            }
             Destination::Nothing => {
                 let count = convert_stream(
                     header.codec,
@@ -513,7 +591,7 @@ impl Runner<'_> {
 
         cancel::listen();
         let stage = StagedTree::create(target)?;
-        let sink = RestoreSink::new(stage.root()?, Policy::new(RESTORE_WORKERS));
+        let sink = RestoreSink::new(stage.root()?, Policy::new(WORKERS));
         let converted = convert_stream(
             header.codec,
             input,

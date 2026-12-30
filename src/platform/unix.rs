@@ -149,24 +149,166 @@ pub fn open_child_dir(parent: &Dir, name: &OsStr) -> io::Result<Dir> {
 pub fn create_private_file(parent: &Dir, name: &OsStr) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create_new(true).mode(0o600);
-    parent.open_with(name, &options)
+    let file = parent.open_with(name, &options)?;
+    #[cfg(target_os = "macos")]
+    acl::clear(file.as_fd()).inspect_err(|_| {
+        let _ = parent.remove_file(name);
+    })?;
+    Ok(file)
 }
 
 pub fn create_private_dir(parent: &Dir, name: &OsStr) -> io::Result<Dir> {
     let mut builder = DirBuilder::new();
     parent.create_dir_with(name, builder.mode(0o700))?;
-    open_child_dir(parent, name).inspect_err(|_| {
+    let open = || {
+        let dir = open_child_dir(parent, name)?;
+        #[cfg(target_os = "macos")]
+        acl::clear(dir.as_fd())?;
+        Ok(dir)
+    };
+    open().inspect_err(|_| {
         let _ = parent.remove_dir(name);
     })
+}
+
+/// The access lists of macOS, which the `libc` crate does not have.
+#[cfg(target_os = "macos")]
+mod acl {
+    use std::ffi::{c_int, c_uint, c_void};
+    use std::io;
+    use std::os::fd::{AsRawFd, BorrowedFd};
+
+    unsafe extern "C" {
+        fn acl_init(count: c_int) -> *mut c_void;
+        fn acl_get_fd_np(fd: c_int, kind: c_uint) -> *mut c_void;
+        fn acl_set_fd_np(fd: c_int, acl: *mut c_void, kind: c_uint) -> c_int;
+        fn acl_free(object: *mut c_void) -> c_int;
+    }
+    const ACL_TYPE_EXTENDED: c_uint = 0x100;
+
+    pub struct Acl(*mut c_void);
+
+    impl Drop for Acl {
+        fn drop(&mut self) {
+            // SAFETY: the list is ours and nothing uses it after this.
+            unsafe { acl_free(self.0) };
+        }
+    }
+
+    /// `None` if there is no list, also if the filesystem does not have them.
+    pub fn get(fd: BorrowedFd) -> Option<Acl> {
+        // SAFETY: the descriptor is open.
+        let acl = unsafe { acl_get_fd_np(fd.as_raw_fd(), ACL_TYPE_EXTENDED) };
+        (!acl.is_null()).then_some(Acl(acl))
+    }
+
+    pub fn set(fd: BorrowedFd, acl: &Acl) -> io::Result<()> {
+        // SAFETY: the descriptor is open and the list is valid.
+        super::check(unsafe { acl_set_fd_np(fd.as_raw_fd(), acl.0, ACL_TYPE_EXTENDED) })
+    }
+
+    /// Removes the entries that came from the parent. They could let others in.
+    pub fn clear(fd: BorrowedFd) -> io::Result<()> {
+        if get(fd).is_none() {
+            return Ok(());
+        }
+        // SAFETY: the call has no conditions.
+        let empty = unsafe { acl_init(1) };
+        if empty.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        set(fd, &Acl(empty))
+    }
+}
+
+/// Copies the access list and, if asked, the extended attributes. `fcopyfile` could also copy the list,
+/// but it leaves out inherited entries.
+#[cfg(target_os = "macos")]
+fn copy_attributes(from: &File, to: &File, all: bool) -> io::Result<()> {
+    use std::ffi::{c_int, c_void};
+
+    unsafe extern "C" {
+        fn fcopyfile(from: c_int, to: c_int, state: *mut c_void, flags: u32) -> c_int;
+    }
+    const COPYFILE_XATTR: u32 = 1 << 2;
+
+    if all {
+        // SAFETY: both descriptors are open, and the call allows a missing state.
+        let result = check(unsafe {
+            fcopyfile(
+                from.as_raw_fd(),
+                to.as_raw_fd(),
+                std::ptr::null_mut(),
+                COPYFILE_XATTR,
+            )
+        });
+        match result {
+            Err(error) if !is_unsupported(&error) => return Err(error),
+            _ => {}
+        }
+    }
+    match acl::get(from.as_fd()) {
+        Some(list) => acl::set(to.as_fd(), &list),
+        None => Ok(()),
+    }
+}
+
+/// Copies the access list and, if asked, the attributes of the user.
+#[cfg(target_os = "linux")]
+fn copy_attributes(from: &File, to: &File, all: bool) -> io::Result<()> {
+    /// The most that Linux allows for a list of names and for a value.
+    const MAX: usize = 64 * 1024;
+
+    let mut names = vec![0u8; MAX];
+    // SAFETY: the descriptor is open, and the pointer and length describe the buffer.
+    let len = unsafe { libc::flistxattr(from.as_raw_fd(), names.as_mut_ptr().cast(), names.len()) };
+    let Ok(len) = usize::try_from(len) else {
+        let error = io::Error::last_os_error();
+        return if is_unsupported(&error) {
+            Ok(())
+        } else {
+            Err(error)
+        };
+    };
+    let mut value = vec![];
+    for name in names[..len].split_inclusive(|&byte| byte == 0) {
+        let name = CStr::from_bytes_with_nul(name).map_err(io::Error::other)?;
+        let bytes = name.to_bytes();
+        if bytes != b"system.posix_acl_access" && !(all && bytes.starts_with(b"user.")) {
+            continue;
+        }
+        value.resize(MAX, 0u8);
+        // SAFETY: the descriptors are open, the name ends with a zero byte, and the pointers and lengths
+        // describe the buffer.
+        unsafe {
+            let len = libc::fgetxattr(
+                from.as_raw_fd(),
+                name.as_ptr(),
+                value.as_mut_ptr().cast(),
+                value.len(),
+            );
+            let Ok(len) = usize::try_from(len) else {
+                return Err(io::Error::last_os_error());
+            };
+            check(libc::fsetxattr(
+                to.as_raw_fd(),
+                name.as_ptr(),
+                value.as_ptr().cast(),
+                len,
+                0,
+            ))?;
+        }
+    }
+    Ok(())
 }
 
 /// The process cannot read its umask without changing it for all threads, so an empty file shows the
 /// result. This also takes default access lists and filesystems without rights into account.
 pub fn set_default_rights(file: &File, parent: &Dir, probe: &OsStr) -> io::Result<()> {
     let created = parent.open_with(probe, OpenOptions::new().write(true).create_new(true))?;
-    let metadata = created.metadata();
+    let copied = copy_attributes(&created, file, false).and_then(|()| created.metadata());
     parent.remove_file(probe)?;
-    set_mode(file, metadata?.mode() & 0o777)
+    set_mode(file, copied?.mode() & 0o777)
 }
 
 pub fn copy_rights(from: &File, to: &File) -> io::Result<()> {
@@ -180,6 +322,8 @@ pub fn copy_rights(from: &File, to: &File) -> io::Result<()> {
         // Only root can do this. Everyone else becomes the owner of the new file.
         let _ = fchown(to, Some(old.uid()), None);
     }
+    // Before the mode: with an access list, the rights of the group in the mode limit the list.
+    copy_attributes(from, to, true)?;
     set_mode(to, mode)
 }
 
@@ -258,6 +402,40 @@ pub fn sync_file(file: &File) -> io::Result<()> {
     sync(file.as_fd())
 }
 
+#[cfg(target_os = "macos")]
+pub fn sync_drive(file: &File) -> io::Result<()> {
+    // SAFETY: the descriptor is open.
+    match check(unsafe { libc::fcntl(file.as_raw_fd(), libc::F_FULLFSYNC) }) {
+        // Not every network filesystem has it.
+        Err(_) => sync_file(file),
+        Ok(()) => Ok(()),
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn sync_drive(file: &File) -> io::Result<()> {
+    sync_file(file)
+}
+
+/// Syncing each file is cheap on macOS and very slow on Linux, which can sync a filesystem instead.
+pub fn finish_tree_file(file: File) -> io::Result<()> {
+    if cfg!(target_os = "macos") {
+        sync_file(&file)?;
+    }
+    close_file(file)
+}
+
+pub fn sync_tree(root: &Dir) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        let opened = root.open(".")?;
+        // SAFETY: the descriptor is open.
+        check(unsafe { libc::syncfs(opened.as_raw_fd()) })
+    }
+    #[cfg(not(target_os = "linux"))]
+    sync_dir(root)
+}
+
 fn sync(fd: BorrowedFd) -> io::Result<()> {
     loop {
         // SAFETY: the descriptor is open.
@@ -269,7 +447,7 @@ fn sync(fd: BorrowedFd) -> io::Result<()> {
     }
 }
 
-pub fn close_file(file: File) -> io::Result<()> {
+fn close_file(file: File) -> io::Result<()> {
     // SAFETY: the descriptor is open and nothing else owns it. It is closed even if the call fails, so
     // the call must not be repeated.
     check(unsafe { libc::close(file.into_raw_fd()) })

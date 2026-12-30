@@ -346,6 +346,8 @@ fn valid_vectors_are_restored_exactly() {
         let has_aliases = match create(probe.path(), &entries) {
             Ok(()) => false,
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => true,
+            // A folder and a file with the same name.
+            Err(error) if cfg!(windows) && error.kind() == io::ErrorKind::PermissionDenied => true,
             Err(error) => panic!("{name}: {error}"),
         };
         for chunk_size in [8, 16, 1 << 20] {

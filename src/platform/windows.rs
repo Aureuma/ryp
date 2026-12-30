@@ -299,6 +299,7 @@ pub fn create_private_file(parent: &Dir, name: &OsStr) -> io::Result<File> {
         FILE_NON_DIRECTORY_FILE | CREATE_NO_FOLLOW,
         private_descriptor(false)?,
     )
+    .map_err(|error| taken(parent, name, error))
     .map(File::from_std)
 }
 
@@ -311,7 +312,17 @@ pub fn create_private_dir(parent: &Dir, name: &OsStr) -> io::Result<Dir> {
         FILE_DIRECTORY_FILE | CREATE_NO_FOLLOW,
         private_descriptor(true)?,
     )
+    .map_err(|error| taken(parent, name, error))
     .map(Dir::from_std_file)
+}
+
+/// Windows denies the access if the name belongs to something of another kind.
+fn taken(parent: &Dir, name: &OsStr, error: io::Error) -> io::Error {
+    if error.kind() == io::ErrorKind::PermissionDenied && stamp_child(parent, name).is_ok() {
+        io::Error::new(io::ErrorKind::AlreadyExists, error)
+    } else {
+        error
+    }
 }
 
 /// A security descriptor that gives everything to the current user, nothing to others, and inherits
@@ -512,11 +523,10 @@ fn rename(
     unsafe {
         (*info).Anonymous.ReplaceIfExists = replace.into();
         // Network filesystems want no directory for a rename in the same one.
-        (*info).RootDirectory = if file_id(from)? == file_id(to)? {
-            null_mut()
-        } else {
-            to.as_raw_handle()
-        };
+        // Some have no file IDs and always return zero.
+        let (from_id, to_id) = (file_id(from)?, file_id(to)?);
+        let same = std::ptr::eq(from, to) || (from_id == to_id && from_id.index != 0);
+        (*info).RootDirectory = if same { null_mut() } else { to.as_raw_handle() };
         (*info).FileNameLength = name_bytes as u32;
         (&raw mut (*info).FileName)
             .cast::<u16>()
@@ -572,9 +582,20 @@ pub fn sync_file(file: &File) -> io::Result<()> {
     file.sync_all()
 }
 
-/// Windows reports errors of a write when it is made or synced.
-pub fn close_file(file: File) -> io::Result<()> {
+pub fn sync_drive(file: &File) -> io::Result<()> {
+    // Needs a handle that may write. `sync_file` has already flushed the drive for this content.
+    let _ = file;
+    Ok(())
+}
+
+/// Windows reports errors of a write when it is made or synced. A sync for each file would take many
+/// milliseconds.
+pub fn finish_tree_file(file: File) -> io::Result<()> {
     drop(file);
+    Ok(())
+}
+
+pub fn sync_tree(_root: &Dir) -> io::Result<()> {
     Ok(())
 }
 

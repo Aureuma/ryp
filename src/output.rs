@@ -137,21 +137,53 @@ impl StagedFile {
             .with_context(|| format!("Error setting the rights of '{}'", self.target.shown()))
     }
 
-    fn publish_new(mut self) -> anyhow::Result<()> {
+    /// Whether the name in the directory still leads to the open file.
+    fn is_named(&self, dir: &Dir, name: &OsStr) -> io::Result<bool> {
+        Ok(platform::stamp_child(dir, name)?.id == platform::stamp_file(&self.file)?.id)
+    }
+
+    /// A rename takes whatever has the name, so check what it is before and after.
+    fn check_ours(&self, dir: &Dir, name: &OsStr) -> anyhow::Result<()> {
+        self.is_named(dir, name)
+            .and_then(|ours| if ours { Ok(()) } else { Err(replaced()) })
+            .with_context(|| format!("Error creating '{}'", self.target.shown()))
+    }
+
+    fn published(mut self) -> anyhow::Result<()> {
+        self.owned = false;
+        self.check_ours(&self.target.parent, &self.target.name)?;
+        self.target.sync()
+    }
+
+    fn publish_new(self) -> anyhow::Result<()> {
         self.set_default_rights()?;
+        self.check_ours(&self.dir, &self.name)?;
         let target = &self.target;
         match platform::rename_noreplace(&self.dir, &self.name, &target.parent, &target.name) {
-            Ok(()) => {
-                self.owned = false;
-                self.target.sync()
-            }
-            Err(error) if error.kind() == io::ErrorKind::Unsupported => self.publish_copy(),
+            Ok(()) => self.published(),
+            Err(error) if error.kind() == io::ErrorKind::Unsupported => self.publish_link(),
             Err(error) => Err(target.creation_error(error)),
         }
     }
 
-    /// For filesystems that cannot rename without the risk of replacing a file, such as exFAT. The final
-    /// name can be seen before the content is complete, but it is still created exclusively.
+    /// For filesystems that cannot rename without the risk of replacing a file, such as NFS. A second
+    /// name is also created exclusively.
+    fn publish_link(self) -> anyhow::Result<()> {
+        let target = &self.target;
+        match self.dir.hard_link(&self.name, &target.parent, &target.name) {
+            Ok(()) => {
+                platform::remove_file(&self.dir, &self.name)
+                    .with_context(|| format!("Error creating '{}'", target.shown()))?;
+                self.published()
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                Err(target.creation_error(error))
+            }
+            Err(_) => self.publish_copy(),
+        }
+    }
+
+    /// For filesystems without links too, such as exFAT. It needs the space twice. The final name can be seen before the content is complete, but it is still created exclusively.
     fn publish_copy(self) -> anyhow::Result<()> {
         let target = self.target.try_clone()?;
         let name = target.name.clone();
@@ -189,7 +221,7 @@ impl StagedFile {
         Ok(place(&self.dir)? == place(&target.parent)?)
     }
 
-    fn replace(mut self) -> anyhow::Result<()> {
+    fn replace(self) -> anyhow::Result<()> {
         let target = &self.target;
         let context = || format!("Error replacing '{}'", target.shown());
         let old =
@@ -202,10 +234,10 @@ impl StagedFile {
         );
         platform::copy_rights(&old, &self.file).with_context(context)?;
         drop(old);
+        self.check_ours(&self.dir, &self.name)?;
         platform::rename_replace(&self.dir, &self.name, &target.parent, &target.name)
             .with_context(context)?;
-        self.owned = false;
-        self.target.sync()
+        self.published()
     }
 
     /// Copies the content and syncs the copy.
@@ -224,8 +256,8 @@ impl StagedFile {
     }
 
     fn remove(&self) -> anyhow::Result<()> {
-        let result = platform::stamp_child(&self.dir, &self.name).and_then(|named| {
-            if named.id == platform::stamp_file(&self.file)?.id {
+        let result = self.is_named(&self.dir, &self.name).and_then(|ours| {
+            if ours {
                 platform::remove_file(&self.dir, &self.name)
             } else {
                 Err(replaced())
@@ -287,12 +319,30 @@ impl StagedTree {
 
     /// Renames the directory. Never replaces or merges.
     pub fn publish(mut self) -> anyhow::Result<()> {
-        platform::sync_dir(&self.root()?)
+        platform::sync_tree(&self.root()?)
             .with_context(|| format!("Error writing '{}'", self.target.shown()))?;
         self.root = None;
+        self.check_ours(&self.name)?;
         self.rename(&self.target.name)?;
         self.owned = false;
+        // Windows gives a directory on FAT another identity with its new name.
+        if cfg!(unix) {
+            self.check_ours(&self.target.name)?;
+        }
         self.target.sync()
+    }
+
+    /// A rename takes whatever has the name, so check what it is before and after.
+    fn check_ours(&self, name: &OsStr) -> anyhow::Result<()> {
+        platform::stamp_child(&self.target.parent, name)
+            .and_then(|named| {
+                if named.id == self.id {
+                    Ok(())
+                } else {
+                    Err(replaced())
+                }
+            })
+            .with_context(|| format!("Error creating '{}'", self.target.shown()))
     }
 
     fn rename(&self, name: &OsStr) -> anyhow::Result<()> {
@@ -320,9 +370,9 @@ impl StagedTree {
             if platform::stamp_dir(&root)?.id != self.id {
                 return Err(replaced());
             }
-            clear(&root)?;
+            let cleared = clear(&root);
             drop(root);
-            platform::remove_dir(parent, &self.name)
+            platform::remove_dir(parent, &self.name).map_err(|error| cleared.err().unwrap_or(error))
         });
         removal_result(result, &self.target.path, &self.name)
     }
@@ -398,7 +448,9 @@ fn remove_entries(dir: &Dir, root: Option<&Dir>, first_error: &mut io::Result<()
 }
 
 fn note(first_error: &mut io::Result<()>, result: io::Result<()>) {
-    if first_error.is_ok() {
+    // Another program can delete entries at the same time.
+    let missing = matches!(&result, Err(error) if error.kind() == io::ErrorKind::NotFound);
+    if first_error.is_ok() && !missing {
         *first_error = result;
     }
 }

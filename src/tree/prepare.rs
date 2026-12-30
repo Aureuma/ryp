@@ -1,6 +1,6 @@
 //! Opens one source file and checks that it is what the walker listed and does not change.
 
-use std::io::{ErrorKind, Read, Seek};
+use std::io::{ErrorKind, Read};
 use std::ops::Deref;
 
 use anyhow::{Context, bail, ensure};
@@ -66,15 +66,7 @@ impl SourceFile {
         let path = format!("{}/{}", parent.path, printable(name.as_ref()));
         let mut file = platform::open_child_file(&parent.dir, name.as_ref())
             .with_context(|| format!("Error opening '{path}'"))?;
-        let mut stamp = || {
-            if platform::is_placeholder(&file)? {
-                // Downloads the content, so that this does not look like a change later.
-                let _: usize = file.read(&mut [0])?;
-                file.rewind()?;
-            }
-            platform::stamp_file(&file)
-        };
-        let opened = stamp().with_context(|| {
+        let opened = platform::settled_stamp(&mut file).with_context(|| {
             format!("Error reading '{path}'. If it is in the cloud, download the folder first")
         })?;
         ensure!(

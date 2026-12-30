@@ -4,6 +4,7 @@
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Component, Path};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, File};
@@ -60,6 +61,44 @@ pub fn stamp_file(file: &File) -> io::Result<Stamp> {
     system::stamp_file(file)
 }
 
+/// The stamp of a file that is about to be read, chosen so that every later change gives another one.
+pub fn settled_stamp(file: &mut File) -> io::Result<Stamp> {
+    use std::io::{Read, Seek};
+
+    if system::is_placeholder(file)? {
+        // Downloads the content, so that this does not look like a change later.
+        let _: usize = file.read(&mut [0])?;
+        file.rewind()?;
+    }
+    let stamp = stamp_file(file)?;
+    let wait = unsettled(&stamp, SystemTime::now());
+    if wait.is_zero() {
+        return Ok(stamp);
+    }
+    std::thread::sleep(wait);
+    stamp_file(file)
+}
+
+/// How long a change could still leave the times as they are, because the filesystem or the system
+/// counts them in steps.
+fn unsettled(stamp: &Stamp, now: SystemTime) -> Duration {
+    let whole = |time: (i64, u32)| time.1.is_multiple_of(10_000_000);
+    let step = if whole(stamp.modified) && whole(stamp.changed) {
+        // FAT counts in steps of two seconds, and others in seconds.
+        Duration::from_secs(2)
+    } else if cfg!(target_os = "macos") {
+        return Duration::ZERO;
+    } else {
+        // Linux and Windows take the time from a timer tick.
+        Duration::from_millis(20)
+    };
+    let (seconds, nanos) = stamp.modified.max(stamp.changed);
+    let latest = UNIX_EPOCH + Duration::new(seconds.max(0) as u64, nanos);
+    // A time in the future says nothing.
+    now.duration_since(latest)
+        .map_or(Duration::ZERO, |age| step.saturating_sub(age))
+}
+
 pub fn stamp_dir(dir: &Dir) -> io::Result<Stamp> {
     system::stamp_dir(dir)
 }
@@ -105,7 +144,8 @@ pub fn set_default_rights(file: &File, parent: &Dir, probe: &OsStr) -> io::Resul
     system::set_default_rights(file, parent, component(probe)?)
 }
 
-/// Gives `to` the rights of `from`. Never gives access to anyone who has none to `from`.
+/// Gives `to` the rights and the extended attributes of `from`. Never gives access to anyone who has
+/// none to `from`.
 pub fn copy_rights(from: &File, to: &File) -> io::Result<()> {
     system::copy_rights(from, to)
 }
@@ -146,14 +186,20 @@ pub fn sync_file(file: &File) -> io::Result<()> {
     system::sync_file(file)
 }
 
-/// Closes a file and returns the error that some filesystems only report then.
-pub fn close_file(file: File) -> io::Result<()> {
-    system::close_file(file)
+/// Makes a file durable that an original is deleted for, with a full flush of the drive cache.
+pub fn sync_drive(file: &File) -> io::Result<()> {
+    system::sync_drive(file)
 }
 
-/// Whether the content of the file is still in the cloud, so that the first read changes its times.
-pub fn is_placeholder(file: &File) -> io::Result<bool> {
-    system::is_placeholder(file)
+/// Closes a file of a new tree and returns the errors that are only known then. Together with
+/// `sync_tree` this makes the content durable, on Windows as far as the system does by itself.
+pub fn finish_tree_file(file: File) -> io::Result<()> {
+    system::finish_tree_file(file)
+}
+
+/// The last step for a new tree, after `finish_tree_file` for each of its files.
+pub fn sync_tree(root: &Dir) -> io::Result<()> {
+    system::sync_tree(root)
 }
 
 /// Whether the file has data that ryp does not keep: a resource fork or alternate streams.
@@ -295,7 +341,7 @@ mod tests {
         let mut file = create_private_file(&dir, name("file")).unwrap();
         file.write_all(b"abc").unwrap();
         sync_file(&file).unwrap();
-        close_file(file).unwrap();
+        finish_tree_file(file).unwrap();
         create_private_dir(&dir, name("dir")).unwrap();
         for taken in ["file", "dir"] {
             for error in [
@@ -369,6 +415,31 @@ mod tests {
             fs::write(temp.path().join("normal"), "").unwrap();
             assert_eq!(mode("private"), mode("normal"));
         }
+    }
+
+    #[test]
+    fn waits_only_for_times_that_could_hide_a_change() {
+        let now = UNIX_EPOCH + Duration::from_secs(100);
+        let wait = |modified, changed| {
+            let temp = tempfile::tempdir().unwrap();
+            let stamp = Stamp {
+                modified,
+                changed,
+                ..stamp_dir(&open(temp.path())).unwrap()
+            };
+            unsettled(&stamp, now)
+        };
+        assert_eq!(wait((99, 0), (0, 0)), Duration::from_secs(1));
+        assert_eq!(wait((99, 10_000_000), (98, 0)), Duration::from_millis(1010));
+        assert_eq!(wait((98, 0), (98, 0)), Duration::ZERO);
+        assert_eq!(wait((200, 0), (200, 0)), Duration::ZERO);
+        let fine = wait((99, 995_000_001), (99, 995_000_001));
+        let expected = Duration::from_nanos(if cfg!(target_os = "macos") {
+            0
+        } else {
+            15_000_001
+        });
+        assert_eq!(fine, expected);
     }
 
     #[test]

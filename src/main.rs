@@ -63,6 +63,7 @@ fn main() {
         if let Err(err) = err.downcast::<CompositeError>() {
             ui.print_error(&err).ok();
         }
+        ryp::cancel::exit_if_requested();
         std::process::exit(1);
     });
 }
