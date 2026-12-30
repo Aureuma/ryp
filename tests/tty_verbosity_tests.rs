@@ -2,7 +2,7 @@
 
 use failure::Fallible;
 use rand::thread_rng;
-use rypt::cli::DEFAULT_FILE_SUFFIX;
+use ryp::cli::DEFAULT_FILE_SUFFIX;
 //use std::fs;
 //use std::io::Write;
 use std::io::Write;
@@ -23,7 +23,7 @@ fn basic_tty_usage_with_file() -> Fallible<()> {
 
     // Basic encoding from TTY
     let output = util::main_cmd(&[&temp_file_path])?
-        .stdin_buf("password\npassword\ny\n")?   // Enter password twice, then remove original file
+        .stdin_buf("password\npassword\ny\n")? // Enter password twice, then remove original file
         .tty_override(true, true, true)
         .output()?;
 
@@ -36,10 +36,16 @@ fn basic_tty_usage_with_file() -> Fallible<()> {
     assert!(output.status.success());
 
     // Basic decoding from TTY
-    let output = util::main_cmd(&["-d", temp_file_path.with_extension(DEFAULT_FILE_SUFFIX).to_str().unwrap()])?
-        .stdin_buf("password\ny\n")?   // Enter password once, then remove original file
-        .tty_override(true, true, true)
-        .output()?;
+    let output = util::main_cmd(&[
+        "-d",
+        temp_file_path
+            .with_extension(DEFAULT_FILE_SUFFIX)
+            .to_str()
+            .unwrap(),
+    ])?
+    .stdin_buf("password\ny\n")? // Enter password once, then remove original file
+    .tty_override(true, true, true)
+    .output()?;
 
     assert_eq!(from_utf8(&output.stdout)?, "");
     let stderr = from_utf8(&output.stderr)?;
@@ -59,7 +65,7 @@ fn quiet_operation() -> Fallible<()> {
 
     // Basic encoding from TTY, with quiet flag
     let output = util::main_cmd(&["-q", temp_file_path.to_str().unwrap()])?
-        .stdin_buf("password\npassword\ny\n")?   // Enter password twice, then remove original file
+        .stdin_buf("password\npassword\ny\n")? // Enter password twice, then remove original file
         .tty_override(true, true, true)
         .output()?;
 

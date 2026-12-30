@@ -2,7 +2,7 @@
 
 use failure::Fallible;
 use rand::{thread_rng, RngCore};
-use rypt::cli::DEFAULT_FILE_SUFFIX;
+use ryp::cli::DEFAULT_FILE_SUFFIX;
 use std::fs;
 use std::io::Write;
 use util::CommandExt;
@@ -27,7 +27,7 @@ fn print_version() -> Fallible<()> {
     assert!(output.status.success());
     let output = std::str::from_utf8(&output.stdout)?;
 
-    assert!(output.starts_with("rypt"));
+    assert!(output.starts_with("ryp "));
     assert!(output.contains("libsodium"));
     Ok(())
 }

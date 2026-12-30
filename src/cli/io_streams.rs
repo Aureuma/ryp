@@ -1,10 +1,10 @@
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use failure::{bail, ensure, Fallible};
 use getopts::Matches;
 
-use crate::cli::{CryptDirection, DEFAULT_FILE_SUFFIX};
+use crate::cli::{CryptDirection, DEFAULT_FILE_SUFFIX, LEGACY_FILE_SUFFIX};
 use crate::io_streams::{InputOutputStream, InputStream, OutputStream};
 use crate::{ReaderFactory, WriterFactory};
 
@@ -39,7 +39,7 @@ pub(super) fn get_input_output_streams(
             bail!("Stdin/stdout designator '-' can only be specified once and no other files can be processed at the same time.");
         }
 
-        let extension = get_encrypted_file_extension(&matches);
+        let extensions = get_encrypted_file_extensions(matches);
 
         let io_streams: Vec<InputOutputStream> = matches
             .free
@@ -47,8 +47,8 @@ pub(super) fn get_input_output_streams(
             .map(|input_path| {
                 let input_path = PathBuf::from(input_path);
                 let output_path = match crypt_direction {
-                    CryptDirection::Encrypt => add_extension(&input_path, &extension, force),
-                    CryptDirection::Decrypt => remove_extension(&input_path, &extension, force),
+                    CryptDirection::Encrypt => add_extension(&input_path, &extensions, force),
+                    CryptDirection::Decrypt => remove_extension(&input_path, &extensions),
                 };
                 InputOutputStream {
                     input: InputStream::File { path: input_path },
@@ -67,35 +67,32 @@ pub(super) fn get_input_output_streams(
     }
 }
 
-// Figure out the encrypted file extension, ensuring it doesn't start with a '.'
-fn get_encrypted_file_extension(matches: &Matches) -> OsString {
-    let mut extension = matches
-        .opt_str("S")
-        .unwrap_or_else(|| DEFAULT_FILE_SUFFIX.into());
-    if extension.starts_with('.') {
-        extension.remove(0);
+// File extensions (without the leading '.') recognized as encrypted. New files get the first one.
+fn get_encrypted_file_extensions(matches: &Matches) -> Vec<OsString> {
+    match matches.opt_str("S") {
+        Some(suffix) => vec![suffix.strip_prefix('.').unwrap_or(&suffix).into()],
+        None => vec![DEFAULT_FILE_SUFFIX.into(), LEGACY_FILE_SUFFIX.into()],
     }
-    OsString::from(extension)
 }
 
-fn add_extension(input_path: &Path, extension: &OsStr, force: bool) -> Fallible<PathBuf> {
+fn add_extension(input_path: &Path, extensions: &[OsString], force: bool) -> Fallible<PathBuf> {
     let mut new_ext = input_path.extension().unwrap_or_default().to_os_string();
     ensure!(
-        force || new_ext != extension,
+        force || !extensions.contains(&new_ext),
         "{}: File already has encrypted extension, skipping. Did you mean to decrypt (-d) this file? Use streaming mode (-s) or force (-f) to override.",
         input_path.to_string_lossy()
     );
     if !new_ext.is_empty() {
         new_ext.push(".");
     }
-    new_ext.push(extension);
+    new_ext.push(&extensions[0]);
     Ok(input_path.with_extension(new_ext))
 }
 
-fn remove_extension(input_path: &Path, extension: &OsStr, _force: bool) -> Fallible<PathBuf> {
-    // We can't really force this check because it's not clear how to adjust the file name.
+fn remove_extension(input_path: &Path, extensions: &[OsString]) -> Fallible<PathBuf> {
+    // --force can't override this check because it's not clear how to adjust the file name.
     ensure!(
-        input_path.extension() == Some(&extension),
+        input_path.extension().is_some_and(|ext| extensions.iter().any(|e| e == ext)),
         "{}: File doesn't have an encrypted extension, skipping. Did you mean to encrypt (-e) this file? Use streaming mode (-s) to override.",
         input_path.to_string_lossy()
     );

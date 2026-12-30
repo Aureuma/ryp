@@ -1,15 +1,16 @@
 [package]
-name = "rypt"
-version = "0.8.0"
-authors = ["Alexander Shtuchkin <ashtuchkin@gmail.com>"]
+name = "ryp"
+version = "0.8.1"
+authors = ["Alexander Shtuchkin <ashtuchkin@gmail.com>", "TerraBillion"]
 edition = "2018"
 
-description = "Versatile standalone command-line encryption tool"
-repository = "https://github.com/ashtuchkin/rypt"
-homepage = "https://github.com/ashtuchkin/rypt"
-#documentation = "https://github.com/ashtuchkin/rypt"
+description = "TerraBillion RYP: versatile standalone command-line encryption tool"
+repository = "https://github.com/SHi-ON/ryp"
+homepage = "https://github.com/SHi-ON/ryp"
 
 license = "MIT"
+readme = "README.md"
+publish = false
 
 [dependencies]
 libsodium-sys = "0.2.2"

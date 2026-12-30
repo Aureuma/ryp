@@ -2,7 +2,7 @@
 
 use failure::Fallible;
 use rand::thread_rng;
-use rypt::cli::DEFAULT_FILE_SUFFIX;
+use ryp::cli::DEFAULT_FILE_SUFFIX;
 use std::fs;
 use util::CommandExt;
 
@@ -142,7 +142,7 @@ fn extension_checks_encryption() -> Fallible<()> {
     let temp_file_path_enc = temp_file_path.with_extension(format!("{0}.{0}", DEFAULT_FILE_SUFFIX));
     let secret_key_file_path = util::create_temp_file_secret(rng)?;
 
-    // By default, we shouldn't try to encode a file with ".rypt" extension.
+    // By default, we shouldn't try to encode a file with ".ryp" extension.
     let args = &[
         "--symmetric-key",
         secret_key_file_path.to_str().unwrap(),
@@ -193,7 +193,7 @@ fn extension_checks_decryption() -> Fallible<()> {
     let temp_file_path2 = temp_file_path.with_extension("other");
     fs::rename(&temp_file_path_enc, &temp_file_path2)?;
 
-    // By default, we shouldn't try to decode a file with no ".rypt" extension.
+    // By default, we shouldn't try to decode a file with no ".ryp" extension.
     let args = &[
         "-d",
         "--symmetric-key",

@@ -1,6 +1,6 @@
 use std::env;
 
-use rypt::{
+use ryp::{
     self,
     errors::CompositeError,
     terminal::{init_console, is_tty},
@@ -16,9 +16,9 @@ fn main() {
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     let stderr = std::io::stderr();
-    let stdin_is_tty = is_tty(&stdin) || env::var("RYPT_STDIN_TTY_OVERRIDE").is_ok();
-    let stdout_is_tty = is_tty(&stdout) || env::var("RYPT_STDOUT_TTY_OVERRIDE").is_ok();
-    let stderr_is_tty = is_tty(&stderr) || env::var("RYPT_STDERR_TTY_OVERRIDE").is_ok();
+    let stdin_is_tty = is_tty(&stdin) || env::var("RYP_STDIN_TTY_OVERRIDE").is_ok();
+    let stdout_is_tty = is_tty(&stdout) || env::var("RYP_STDOUT_TTY_OVERRIDE").is_ok();
+    let stderr_is_tty = is_tty(&stderr) || env::var("RYP_STDERR_TTY_OVERRIDE").is_ok();
     let stdin: Reader = Box::new(stdin);
     let stdout: Writer = Box::new(stdout);
     let stderr: Writer = Box::new(stderr);
@@ -28,7 +28,7 @@ fn main() {
     let program_name = args
         .next()
         .and_then(|s| s.into_string().ok())
-        .unwrap_or_else(|| rypt::PKG_NAME.into());
+        .unwrap_or_else(|| ryp::PKG_NAME.into());
     let cmdline_args = args.collect::<Vec<_>>();
 
     // Create a terminal UI object that is responsible for printing messages/errors and prompting
@@ -44,7 +44,7 @@ fn main() {
 
     // Parse command line arguments to create a Command struct, which contains all the information
     // needed to start execution, including, possibly the open_stdin/stdout callbacks.
-    let res = rypt::cli::parse_command_line(
+    let res = ryp::cli::parse_command_line(
         &cmdline_args,
         open_stdin,
         stdin_is_tty,
@@ -55,7 +55,7 @@ fn main() {
     );
 
     // Execute the command.
-    let res = res.and_then(|command| rypt::commands::run_command(command, &ui));
+    let res = res.and_then(|command| ryp::commands::run_command(command, &ui));
 
     // Print error, if any. We also skip printing CompositeError, as the underlying errors were
     // already printed before.

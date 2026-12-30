@@ -18,7 +18,10 @@ mod io_streams;
 mod key_management;
 pub mod options;
 
-pub const DEFAULT_FILE_SUFFIX: &str = "rypt";
+pub const DEFAULT_FILE_SUFFIX: &str = "ryp";
+
+/// Suffix written by rypt, the tool RYP is based on. Its files keep decrypting without extra flags.
+pub const LEGACY_FILE_SUFFIX: &str = "rypt";
 
 #[derive(Clone, Copy, PartialEq)]
 enum CryptDirection {

@@ -1,8 +1,8 @@
 #![allow(dead_code)]
-use failure::{bail, Fallible};
+use failure::Fallible;
 use rand::distributions::Distribution;
 use rand::{Rng, RngCore};
-pub use rypt::util::to_hex_string;
+pub use ryp::util::to_hex_string;
 use std::fs::File;
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -42,34 +42,12 @@ pub fn create_temp_file_secret(rng: &mut dyn RngCore) -> Fallible<PathBuf> {
     Ok(temp_file)
 }
 
-pub fn main_binary_path() -> Fallible<PathBuf> {
-    // Assume current function is called from an integration test, which itself is compiled to a
-    // binary in the 'deps' subfolder of the folder that contains the main binary.
-    let mut path = std::env::current_exe()?;
-    path.pop();
-    if path.ends_with("deps") {
-        path.pop();
-    }
-
-    let binary_path = path.join(format!(
-        "{}{}",
-        env!("CARGO_PKG_NAME"),
-        std::env::consts::EXE_SUFFIX
-    ));
-
-    if !binary_path.is_file() {
-        bail!("Main binary not found: {}", binary_path.to_string_lossy());
-    }
-
-    Ok(binary_path)
-}
-
 pub fn main_cmd<I>(args: I) -> Fallible<Command>
 where
     I: IntoIterator,
     I::Item: AsRef<std::ffi::OsStr>,
 {
-    let mut cmd = Command::new(main_binary_path()?);
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ryp"));
     cmd.args(args);
     Ok(cmd)
 }
@@ -108,13 +86,13 @@ impl CommandExt for Command {
     ) -> &mut Self {
         let mut cmd = self;
         if stdin_is_tty {
-            cmd = cmd.env("RYPT_STDIN_TTY_OVERRIDE", "1");
+            cmd = cmd.env("RYP_STDIN_TTY_OVERRIDE", "1");
         }
         if stdout_is_tty {
-            cmd = cmd.env("RYPT_STDOUT_TTY_OVERRIDE", "1");
+            cmd = cmd.env("RYP_STDOUT_TTY_OVERRIDE", "1");
         }
         if stderr_is_tty {
-            cmd = cmd.env("RYPT_STDERR_TTY_OVERRIDE", "1");
+            cmd = cmd.env("RYP_STDERR_TTY_OVERRIDE", "1");
         }
         cmd
     }

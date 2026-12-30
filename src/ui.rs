@@ -280,7 +280,7 @@ pub mod test_helpers {
         fn set_progress_enabled(&mut self, _enabled: bool) {}
 
         fn program_name(&self) -> &str {
-            "rypt"
+            "ryp"
         }
 
         // Write interface

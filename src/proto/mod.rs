@@ -1,3 +1,3 @@
-pub mod rypt {
-    include!(concat!(env!("OUT_DIR"), "/rypt.rs"));
+pub mod ryp {
+    include!(concat!(env!("OUT_DIR"), "/ryp.rs"));
 }

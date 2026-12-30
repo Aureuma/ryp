@@ -1,5 +1,10 @@
 /target
-/deployment
+/dist
 **/*.rs.bk
 .idea
-rypt
+.DS_Store
+.env
+.env.*
+*.key
+*.secret
+plans/

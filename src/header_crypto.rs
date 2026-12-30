@@ -15,10 +15,10 @@ use crate::crypto::{
     AEAD_NONCE_LEN, BOX_MAC_LEN, BOX_NONCE_LEN, KDF_SALT_LEN,
 };
 use crate::header_io::{FILE_ALIGNMENT, MAX_HEADER_LEN};
-use crate::proto::rypt::{
+use crate::proto::ryp::{
     encrypted_key_parts::KeyData, libsodium_crypto_family::AeadAlgorithm,
-    rypt_file_header::CryptoFamily, CompositeKey, EncryptedKeyParts, LibsodiumCryptoFamily,
-    ProtectedHeader, RyptFileHeader, SenderAuthType,
+    ryp_file_header::CryptoFamily, CompositeKey, EncryptedKeyParts, LibsodiumCryptoFamily,
+    ProtectedHeader, RypFileHeader, SenderAuthType,
 };
 use crate::shamir::{self, SecretShareError};
 use crate::stream_crypto::CryptoSystemAEADCodec;
@@ -56,11 +56,11 @@ fn cryptosys_from_proto(crypto_family: &Option<CryptoFamily>) -> Fallible<Box<dy
             let aead_algorithm = match AeadAlgorithm::from_i32(*aead_algorithm) {
                 Some(AeadAlgorithm::Chacha20poly1305) => AEADAlgorithm::ChaCha20Poly1305Ietf,
                 Some(AeadAlgorithm::Aes256gcm) => AEADAlgorithm::AES256GCM,
-                _ => bail!("Unknown AEAD algorithm in Libsodium cryptofamily. Upgrade rypt?"),
+                _ => bail!("Unknown AEAD algorithm in Libsodium cryptofamily. Upgrade ryp?"),
             };
             Ok(instantiate_crypto_system(aead_algorithm)?)
         }
-        _ => bail!("Unknown cryptofamily. Upgrade rypt?"),
+        _ => bail!("Unknown cryptofamily. Upgrade ryp?"),
     }
 }
 
@@ -268,8 +268,8 @@ pub fn encrypt_header(
         &mut 0,
     )?;
 
-    // Gather all the data and create RyptFileHeader protobuf
-    let header = RyptFileHeader {
+    // Gather all the data and create RypFileHeader protobuf
+    let header = RypFileHeader {
         crypto_family,
         ephemeral_pk: ephemeral_pk.to_vec(),
         payload_key: Some(encrypted_payload_key),
@@ -434,7 +434,7 @@ pub fn decrypt_header(
     opts: &DecryptOptions,
 ) -> Fallible<(Box<dyn StreamConverter>, usize)> {
     // Deserialize header protobuf. We trust `prost` library to do it in a secure fashion.
-    let header = RyptFileHeader::decode(serialized_header)
+    let header = RypFileHeader::decode(serialized_header)
         .with_context(|e| format!("Error deserializing header protobuf: {}", e))?;
 
     let cryptosys = cryptosys_from_proto(&header.crypto_family)?;
@@ -483,7 +483,7 @@ pub fn decrypt_header(
             );
         }
         _ => {
-            bail!("Unknown sender authentication type. Upgrade rypt?");
+            bail!("Unknown sender authentication type. Upgrade ryp?");
         }
     }
 

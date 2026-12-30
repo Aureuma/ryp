@@ -1,10 +1,10 @@
 syntax = "proto3";
 
-package rypt;
+package ryp;
 
-// 'rypt' format file header. Note, the header itself is not encrypted (as its contents are needed for decryption),
+// RYP file header, wire compatible with rypt 0.8.0. Note, the header itself is not encrypted (as its contents are needed for decryption),
 // but it is always authenticated via the AEAD encryption mode.
-message RyptFileHeader {
+message RypFileHeader {
     // Which crypto family to use and corresponding config. Required.
     oneof crypto_family {
         LibsodiumCryptoFamily libsodium = 1;

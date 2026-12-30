@@ -41,7 +41,7 @@ pub fn read_header(reader: &mut dyn Read) -> Fallible<(Vec<u8>, usize)> {
     // 1a. Check file signature
     ensure!(
         file_signature == FILE_SIGNATURE,
-        "Invalid file signature (not a rypt file?)"
+        "Invalid file signature (not a ryp file?)"
     );
 
     // 1b. Decode header length and validate it.
