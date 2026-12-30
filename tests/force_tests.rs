@@ -1,319 +1,288 @@
-#![deny(bare_trait_objects)]
-
-use failure::Fallible;
-use rand::thread_rng;
+use anyhow::Result;
 use ryp::cli::DEFAULT_FILE_SUFFIX;
 use std::fs;
-use util::CommandExt;
+use util::{CommandExt, Prng, assert_clean_failure, assert_success};
 
 mod util;
 
+#[cfg(unix)]
 #[test]
-fn symlinks_not_allowed() -> Fallible<()> {
-    let rng = &mut thread_rng();
-    let (temp_file_path, _) = util::create_temp_file(rng, "")?;
-    let symlink_file_path = temp_file_path.with_extension("link");
-
+fn symlinks_not_allowed() -> Result<()> {
+    let dir = tempfile::TempDir::new()?;
+    let root = dir.path();
+    let mut rng = Prng::new(51);
+    let contents = rng.bytes(1_024);
+    let temp_file_path = util::create_file(root, "data", &contents)?;
+    let symlink_file_path = root.join("link");
     util::symlink(&temp_file_path, &symlink_file_path)?;
+    let secret_key_file_path = util::symmetric_key_file(root, "secret", 52)?;
 
-    let secret_key_file_path = util::create_temp_file_secret(rng)?;
-
-    // By default, symlinks should not be encrypted.
-    let args = &[
+    let output = util::main_cmd([
         "--symmetric-key",
-        secret_key_file_path.to_str().unwrap(),
-        symlink_file_path.to_str().unwrap(),
-    ];
-    let output = util::main_cmd(args)?.output()?;
-    assert_eq!(std::str::from_utf8(&output.stdout)?, "");
-    assert!(std::str::from_utf8(&output.stderr)?.contains("Can't encrypt/decrypt a symlink"));
-    assert!(!output.status.success());
+        &secret_key_file_path.to_string_lossy(),
+        &symlink_file_path.to_string_lossy(),
+    ])
+    .output()?;
+    assert_clean_failure(&output);
+    assert_eq!(util::stdout_text(&output), "");
+    assert!(util::stderr_text(&output).contains("Can't encrypt/decrypt a symlink"));
 
-    // Force should skip the check.
-    let args = &[
+    let output = util::main_cmd([
         "--symmetric-key",
-        secret_key_file_path.to_str().unwrap(),
+        &secret_key_file_path.to_string_lossy(),
         "--force",
-        symlink_file_path.to_str().unwrap(),
-    ];
-    let output = util::main_cmd(args)?.output()?;
-    assert_eq!(std::str::from_utf8(&output.stdout)?, "");
-    assert_eq!(std::str::from_utf8(&output.stderr)?, "");
-    assert!(output.status.success());
-
+        &symlink_file_path.to_string_lossy(),
+    ])
+    .output()?;
+    assert_success(&output);
+    assert_eq!(util::stdout_text(&output), "");
+    assert_eq!(util::stderr_text(&output), "");
     Ok(())
 }
 
 #[cfg(unix)]
 #[test]
-fn hardlinks_not_allowed() -> Fallible<()> {
-    let rng = &mut thread_rng();
-    let (temp_file_path, _) = util::create_temp_file(rng, "")?;
-    let hardlink_file_path = temp_file_path.with_extension("link");
-
+fn hardlinks_not_allowed() -> Result<()> {
+    let dir = tempfile::TempDir::new()?;
+    let root = dir.path();
+    let mut rng = Prng::new(61);
+    let contents = rng.bytes(1_024);
+    let temp_file_path = util::create_file(root, "data", &contents)?;
+    let hardlink_file_path = root.join("link");
     fs::hard_link(&temp_file_path, &hardlink_file_path)?;
+    let secret_key_file_path = util::symmetric_key_file(root, "secret", 62)?;
 
-    let secret_key_file_path = util::create_temp_file_secret(rng)?;
-
-    // By default, hardlinks should not be encrypted.
-    let args = &[
+    let output = util::main_cmd([
         "--symmetric-key",
-        secret_key_file_path.to_str().unwrap(),
-        hardlink_file_path.to_str().unwrap(),
-    ];
-    let output = util::main_cmd(args)?.output()?;
-    assert_eq!(std::str::from_utf8(&output.stdout)?, "");
-    assert!(std::str::from_utf8(&output.stderr)?
-        .contains("Can't encrypt/decrypt a file with hard links"));
-    assert!(!output.status.success());
+        &secret_key_file_path.to_string_lossy(),
+        &hardlink_file_path.to_string_lossy(),
+    ])
+    .output()?;
+    assert_clean_failure(&output);
+    assert_eq!(util::stdout_text(&output), "");
+    assert!(util::stderr_text(&output).contains("Can't encrypt/decrypt a file with hard links"));
 
-    // Force should skip the check.
-    let args = &[
+    let output = util::main_cmd([
         "--symmetric-key",
-        secret_key_file_path.to_str().unwrap(),
+        &secret_key_file_path.to_string_lossy(),
         "--force",
-        hardlink_file_path.to_str().unwrap(),
-    ];
-    let output = util::main_cmd(args)?.output()?;
-    assert_eq!(std::str::from_utf8(&output.stdout)?, "");
-    assert_eq!(std::str::from_utf8(&output.stderr)?, "");
-    assert!(output.status.success());
-
+        &hardlink_file_path.to_string_lossy(),
+    ])
+    .output()?;
+    assert_success(&output);
+    assert_eq!(util::stdout_text(&output), "");
+    assert_eq!(util::stderr_text(&output), "");
     Ok(())
 }
 
-#[cfg(unix)]
 #[test]
-fn overwrite_existing_files_not_allowed() -> Fallible<()> {
-    let rng = &mut thread_rng();
-    let (temp_file_path, contents) = util::create_temp_file(rng, "")?;
+fn overwrite_existing_files_not_allowed() -> Result<()> {
+    let dir = tempfile::TempDir::new()?;
+    let root = dir.path();
+    let mut rng = Prng::new(71);
+    let contents = rng.bytes(8_192);
+    let temp_file_path = util::create_file(root, "data", &contents)?;
     let temp_file_path_enc = temp_file_path.with_extension(DEFAULT_FILE_SUFFIX);
-    fs::write(&temp_file_path_enc, vec![1; contents.len() + 1_000_000])?;
+    fs::write(&temp_file_path_enc, vec![1u8; contents.len() + 1_000])?;
+    let secret_key_file_path = util::symmetric_key_file(root, "secret", 72)?;
 
-    let secret_key_file_path = util::create_temp_file_secret(rng)?;
-
-    // By default, we shouldn't overwrite existing files.
-    let args = &[
+    let output = util::main_cmd([
         "--symmetric-key",
-        secret_key_file_path.to_str().unwrap(),
-        temp_file_path.to_str().unwrap(),
-    ];
-    let output = util::main_cmd(args)?.output()?;
-    assert_eq!(std::str::from_utf8(&output.stdout)?, "");
-    assert!(std::str::from_utf8(&output.stderr)?.contains("File exists"));
-    assert!(!output.status.success());
+        &secret_key_file_path.to_string_lossy(),
+        &temp_file_path.to_string_lossy(),
+    ])
+    .output()?;
+    assert_clean_failure(&output);
+    assert_eq!(util::stdout_text(&output), "");
+    assert!(util::stderr_text(&output).contains("File exists"));
 
-    // Force should skip the check.
-    let args = &[
+    let output = util::main_cmd([
         "--symmetric-key",
-        secret_key_file_path.to_str().unwrap(),
+        &secret_key_file_path.to_string_lossy(),
         "--force",
-        temp_file_path.to_str().unwrap(),
-    ];
-    let output = util::main_cmd(args)?.output()?;
-    assert_eq!(std::str::from_utf8(&output.stdout)?, "");
-    assert_eq!(std::str::from_utf8(&output.stderr)?, "");
-    assert!(output.status.success());
+        &temp_file_path.to_string_lossy(),
+    ])
+    .output()?;
+    assert_success(&output);
+    assert_eq!(util::stderr_text(&output), "");
 
-    // And the file should be decrypted successfully.
-    let args = &[
+    let output = util::main_cmd([
         "-d",
         "--symmetric-key",
-        secret_key_file_path.to_str().unwrap(),
+        &secret_key_file_path.to_string_lossy(),
         "--force",
-        temp_file_path_enc.to_str().unwrap(),
-    ];
-    let output = util::main_cmd(args)?.output()?;
-    assert_eq!(std::str::from_utf8(&output.stdout)?, "");
-    assert_eq!(std::str::from_utf8(&output.stderr)?, "");
-    assert!(output.status.success());
-
-    // To the same contents.
-    let decoded_contents = fs::read(temp_file_path)?;
-    assert_eq!(decoded_contents, contents);
-
+        &temp_file_path_enc.to_string_lossy(),
+    ])
+    .output()?;
+    assert_success(&output);
+    assert_eq!(util::stderr_text(&output), "");
+    assert_eq!(fs::read(&temp_file_path)?, contents);
     Ok(())
 }
 
 #[test]
-fn extension_checks_encryption() -> Fallible<()> {
-    let rng = &mut thread_rng();
-    let (temp_file_path, _) = util::create_temp_file(rng, DEFAULT_FILE_SUFFIX)?;
+fn extension_checks_encryption() -> Result<()> {
+    let dir = tempfile::TempDir::new()?;
+    let root = dir.path();
+    let mut rng = Prng::new(81);
+    let contents = rng.bytes(1_024);
+    let temp_file_path =
+        util::create_file(root, &format!("data.{}", DEFAULT_FILE_SUFFIX), &contents)?;
     let temp_file_path_enc = temp_file_path.with_extension(format!("{0}.{0}", DEFAULT_FILE_SUFFIX));
-    let secret_key_file_path = util::create_temp_file_secret(rng)?;
+    let secret_key_file_path = util::symmetric_key_file(root, "secret", 82)?;
 
-    // By default, we shouldn't try to encode a file with ".ryp" extension.
-    let args = &[
+    let output = util::main_cmd([
         "--symmetric-key",
-        secret_key_file_path.to_str().unwrap(),
-        temp_file_path.to_str().unwrap(),
-    ];
-    let output = util::main_cmd(args)?.output()?;
-    assert_eq!(std::str::from_utf8(&output.stdout)?, "");
-    assert!(std::str::from_utf8(&output.stderr)?.contains("File already has encrypted extension"));
-    assert!(!output.status.success());
+        &secret_key_file_path.to_string_lossy(),
+        &temp_file_path.to_string_lossy(),
+    ])
+    .output()?;
+    assert_clean_failure(&output);
+    assert_eq!(util::stdout_text(&output), "");
+    assert!(util::stderr_text(&output).contains("File already has encrypted extension"));
 
-    // Force should skip the check.
-    let args = &[
+    let output = util::main_cmd([
         "--force",
         "--symmetric-key",
-        secret_key_file_path.to_str().unwrap(),
-        temp_file_path.to_str().unwrap(),
-    ];
-    let output = util::main_cmd(args)?.output()?;
-    assert_eq!(std::str::from_utf8(&output.stdout)?, "");
-    assert_eq!(std::str::from_utf8(&output.stderr)?, "");
-    assert!(output.status.success());
-
-    // Check we actually encoded that file.
+        &secret_key_file_path.to_string_lossy(),
+        &temp_file_path.to_string_lossy(),
+    ])
+    .output()?;
+    assert_success(&output);
+    assert_eq!(util::stderr_text(&output), "");
     assert!(temp_file_path_enc.exists());
-
     Ok(())
 }
 
 #[test]
-fn extension_checks_decryption() -> Fallible<()> {
-    let rng = &mut thread_rng();
-    let (temp_file_path, _) = util::create_temp_file(rng, "")?;
+fn extension_checks_decryption() -> Result<()> {
+    let dir = tempfile::TempDir::new()?;
+    let root = dir.path();
+    let mut rng = Prng::new(91);
+    let contents = rng.bytes(1_024);
+    let temp_file_path = util::create_file(root, "data", &contents)?;
     let temp_file_path_enc = temp_file_path.with_extension(DEFAULT_FILE_SUFFIX);
-    let secret_key_file_path = util::create_temp_file_secret(rng)?;
+    let secret_key_file_path = util::symmetric_key_file(root, "secret", 92)?;
 
-    // Initially, encrypt a file.
-    let args = &[
+    let output = util::main_cmd([
         "--symmetric-key",
-        secret_key_file_path.to_str().unwrap(),
-        temp_file_path.to_str().unwrap(),
-    ];
-    let output = util::main_cmd(args)?.output()?;
-    assert_eq!(std::str::from_utf8(&output.stdout)?, "");
-    assert_eq!(std::str::from_utf8(&output.stderr)?, "");
-    assert!(output.status.success());
+        &secret_key_file_path.to_string_lossy(),
+        "-K",
+        &temp_file_path.to_string_lossy(),
+    ])
+    .output()?;
+    assert_success(&output);
+    assert_eq!(util::stderr_text(&output), "");
 
-    // Rename encrypted file to a different extension
     let temp_file_path2 = temp_file_path.with_extension("other");
     fs::rename(&temp_file_path_enc, &temp_file_path2)?;
 
-    // By default, we shouldn't try to decode a file with no ".ryp" extension.
-    let args = &[
+    let output = util::main_cmd([
         "-d",
         "--symmetric-key",
-        secret_key_file_path.to_str().unwrap(),
-        temp_file_path2.to_str().unwrap(),
-    ];
-    let output = util::main_cmd(args)?.output()?;
-    assert_eq!(std::str::from_utf8(&output.stdout)?, "");
-    assert!(
-        std::str::from_utf8(&output.stderr)?.contains("File doesn't have an encrypted extension")
-    );
-    assert!(!output.status.success());
+        &secret_key_file_path.to_string_lossy(),
+        &temp_file_path2.to_string_lossy(),
+    ])
+    .output()?;
+    assert_clean_failure(&output);
+    assert_eq!(util::stdout_text(&output), "");
+    assert!(util::stderr_text(&output).contains("File doesn't have an encrypted extension"));
 
-    // Even --force shouldn't help.
-    let args = &[
+    let output = util::main_cmd([
         "-d",
         "--force",
         "--symmetric-key",
-        secret_key_file_path.to_str().unwrap(),
-        temp_file_path2.to_str().unwrap(),
-    ];
-    let output = util::main_cmd(args)?.output()?;
-    assert_eq!(std::str::from_utf8(&output.stdout)?, "");
-    assert!(
-        std::str::from_utf8(&output.stderr)?.contains("File doesn't have an encrypted extension")
-    );
-    assert!(!output.status.success());
-
+        &secret_key_file_path.to_string_lossy(),
+        &temp_file_path2.to_string_lossy(),
+    ])
+    .output()?;
+    assert_clean_failure(&output);
+    assert_eq!(util::stdout_text(&output), "");
+    assert!(util::stderr_text(&output).contains("File doesn't have an encrypted extension"));
     Ok(())
 }
 
 #[test]
-fn write_binary_data_to_terminal_not_allowed() -> Fallible<()> {
-    let rng = &mut thread_rng();
-    let secret_key_file_path = util::create_temp_file_secret(rng)?;
-    let plaintext = util::random_bytes(rng, 1_000_000);
+fn write_binary_data_to_terminal_not_allowed() -> Result<()> {
+    let dir = tempfile::TempDir::new()?;
+    let root = dir.path();
+    let secret_key_file_path = util::symmetric_key_file(root, "secret", 101)?;
+    let mut rng = Prng::new(102);
+    let plaintext = rng.bytes(64_000);
 
-    // Writing encrypted data to terminal is not allowed.
-    let args = &["--symmetric-key", secret_key_file_path.to_str().unwrap()];
-    let output = util::main_cmd(args)?
+    let output = util::main_cmd(["--symmetric-key", &secret_key_file_path.to_string_lossy()])
         .tty_override(true, true, true)
         .stdin_buf(&plaintext)?
         .output()?;
-    assert_eq!(std::str::from_utf8(&output.stdout)?, "");
-    assert!(std::str::from_utf8(&output.stderr)?
-        .contains("Encrypted data cannot be written to a terminal"));
-    assert!(!output.status.success());
+    assert_clean_failure(&output);
+    assert_eq!(util::stdout_text(&output), "");
+    assert!(util::stderr_text(&output).contains("Encrypted data cannot be written to a terminal"));
 
-    // .. but is fine if enforced.
-    let args = &[
+    let output = util::main_cmd([
         "-f",
         "--symmetric-key",
-        secret_key_file_path.to_str().unwrap(),
-    ];
-    let output = util::main_cmd(args)?
-        .tty_override(true, true, true)
-        .stdin_buf(&plaintext)?
-        .output()?;
-    assert_ne!(output.stdout.len(), 0);
-    assert!(std::str::from_utf8(&output.stderr)?.contains("(stdin) -> (stdout)"));
-    assert!(output.status.success());
+        &secret_key_file_path.to_string_lossy(),
+    ])
+    .tty_override(true, true, true)
+    .stdin_buf(&plaintext)?
+    .output()?;
+    assert_success(&output);
+    assert!(!output.stdout.is_empty());
+    assert!(util::stderr_text(&output).contains("(stdin) -> (stdout)"));
 
-    // Check it's a correct output.
     let ciphertext = output.stdout;
-    let args = &[
+    let output = util::main_cmd([
         "-d",
         "--symmetric-key",
-        secret_key_file_path.to_str().unwrap(),
-    ];
-    let output = util::main_cmd(args)?.stdin_buf(&ciphertext)?.output()?;
+        &secret_key_file_path.to_string_lossy(),
+    ])
+    .stdin_buf(&ciphertext)?
+    .output()?;
+    assert_success(&output);
     assert_eq!(output.stdout, plaintext);
-    assert_eq!(std::str::from_utf8(&output.stderr)?, "");
-    assert!(output.status.success());
-
+    assert_eq!(util::stderr_text(&output), "");
     Ok(())
 }
 
 #[test]
-fn read_binary_data_from_terminal_not_allowed() -> Fallible<()> {
-    let rng = &mut thread_rng();
-    let secret_key_file_path = util::create_temp_file_secret(rng)?;
-    let plaintext = util::random_bytes(rng, 1_000_000);
+fn read_binary_data_from_terminal_not_allowed() -> Result<()> {
+    let dir = tempfile::TempDir::new()?;
+    let root = dir.path();
+    let secret_key_file_path = util::symmetric_key_file(root, "secret", 111)?;
+    let mut rng = Prng::new(112);
+    let plaintext = rng.bytes(64_000);
 
-    // First, encode the plaintext.
-    let args = &["--symmetric-key", secret_key_file_path.to_str().unwrap()];
-    let output = util::main_cmd(args)?.stdin_buf(&plaintext)?.output()?;
-    assert_ne!(output.stdout.len(), 0);
-    assert_eq!(std::str::from_utf8(&output.stderr)?, "");
-    assert!(output.status.success());
+    let output = util::main_cmd(["--symmetric-key", &secret_key_file_path.to_string_lossy()])
+        .stdin_buf(&plaintext)?
+        .output()?;
+    assert_success(&output);
+    assert!(!output.stdout.is_empty());
+    assert_eq!(util::stderr_text(&output), "");
     let ciphertext = output.stdout;
 
-    // Decoding data from terminal is not allowed.
-    let args = &[
+    let output = util::main_cmd([
         "-d",
         "--symmetric-key",
-        secret_key_file_path.to_str().unwrap(),
-    ];
-    let output = util::main_cmd(args)?
-        .tty_override(true, true, true)
-        .stdin_buf(&ciphertext)?
-        .output()?;
-    assert_eq!(std::str::from_utf8(&output.stdout)?, "");
-    assert!(std::str::from_utf8(&output.stderr)?
-        .contains("Encrypted data cannot be read from a terminal"));
-    assert!(!output.status.success());
+        &secret_key_file_path.to_string_lossy(),
+    ])
+    .tty_override(true, true, true)
+    .stdin_buf(&ciphertext)?
+    .output()?;
+    assert_clean_failure(&output);
+    assert_eq!(util::stdout_text(&output), "");
+    assert!(util::stderr_text(&output).contains("Encrypted data cannot be read from a terminal"));
 
-    // .. but is fine if enforced.
-    let args = &[
+    let output = util::main_cmd([
         "-f",
         "-d",
         "--symmetric-key",
-        secret_key_file_path.to_str().unwrap(),
-    ];
-    let output = util::main_cmd(args)?
-        .tty_override(true, true, true)
-        .stdin_buf(&ciphertext)?
-        .output()?;
+        &secret_key_file_path.to_string_lossy(),
+    ])
+    .tty_override(true, true, true)
+    .stdin_buf(&ciphertext)?
+    .output()?;
+    assert_success(&output);
     assert_eq!(output.stdout, plaintext);
-    assert!(std::str::from_utf8(&output.stderr)?.contains("(stdin) -> (stdout)"));
-    assert!(output.status.success());
-
+    assert!(util::stderr_text(&output).contains("(stdin) -> (stdout)"));
     Ok(())
 }

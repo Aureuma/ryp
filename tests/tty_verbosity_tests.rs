@@ -1,13 +1,7 @@
-#![deny(bare_trait_objects)]
-
-use failure::Fallible;
-use rand::thread_rng;
+use anyhow::Result;
 use ryp::cli::DEFAULT_FILE_SUFFIX;
-//use std::fs;
-//use std::io::Write;
-use std::io::Write;
 use std::str::from_utf8;
-use util::CommandExt;
+use util::{CommandExt, Prng, assert_success};
 
 mod util;
 
@@ -17,176 +11,195 @@ const PROGRESS_MARKER: &str = "100.0 %";
 const PROMPT_MARKER: &str = "Remove original file";
 
 #[test]
-fn basic_tty_usage_with_file() -> Fallible<()> {
-    let rng = &mut thread_rng();
-    let (temp_file_path, _contents) = util::create_temp_file(rng, "")?;
+fn basic_tty_usage_with_file() -> Result<()> {
+    let dir = tempfile::TempDir::new()?;
+    let root = dir.path();
+    let mut rng = Prng::new(201);
+    let contents = rng.bytes(2_048);
+    let temp_file_path = util::create_file(root, "data", &contents)?;
 
-    // Basic encoding from TTY
-    let output = util::main_cmd(&[&temp_file_path])?
-        .stdin_buf("password\npassword\ny\n")? // Enter password twice, then remove original file
+    let output = util::main_cmd([temp_file_path.as_os_str()])
+        .stdin_buf("password\npassword\ny\n")?
         .tty_override(true, true, true)
         .output()?;
-
+    assert_success(&output);
     assert_eq!(from_utf8(&output.stdout)?, "");
     let stderr = from_utf8(&output.stderr)?;
     assert!(stderr.starts_with(PASSWORD_PROMPT_MARKER));
     assert!(stderr.contains(FILE_HEADER_MARKER));
     assert!(stderr.contains(PROGRESS_MARKER));
     assert!(stderr.contains(PROMPT_MARKER));
-    assert!(output.status.success());
 
-    // Basic decoding from TTY
-    let output = util::main_cmd(&[
-        "-d",
-        temp_file_path
-            .with_extension(DEFAULT_FILE_SUFFIX)
-            .to_str()
-            .unwrap(),
-    ])?
-    .stdin_buf("password\ny\n")? // Enter password once, then remove original file
-    .tty_override(true, true, true)
-    .output()?;
-
+    let enc = temp_file_path.with_extension(DEFAULT_FILE_SUFFIX);
+    let output = util::main_cmd(["-d", &enc.to_string_lossy()])
+        .stdin_buf("password\ny\n")?
+        .tty_override(true, true, true)
+        .output()?;
+    assert_success(&output);
     assert_eq!(from_utf8(&output.stdout)?, "");
     let stderr = from_utf8(&output.stderr)?;
     assert!(stderr.starts_with(PASSWORD_PROMPT_MARKER));
     assert!(stderr.contains(FILE_HEADER_MARKER));
     assert!(stderr.contains(PROGRESS_MARKER));
     assert!(stderr.contains(PROMPT_MARKER));
-    assert!(output.status.success());
-
+    assert_eq!(std::fs::read(&temp_file_path)?, contents);
     Ok(())
 }
 
 #[test]
-fn quiet_operation() -> Fallible<()> {
-    let rng = &mut thread_rng();
-    let (temp_file_path, _contents) = util::create_temp_file(rng, "")?;
+fn quiet_operation() -> Result<()> {
+    let dir = tempfile::TempDir::new()?;
+    let root = dir.path();
+    let mut rng = Prng::new(211);
+    let temp_file_path = util::create_file(root, "data", rng.bytes(2_048))?;
 
-    // Basic encoding from TTY, with quiet flag
-    let output = util::main_cmd(&["-q", temp_file_path.to_str().unwrap()])?
-        .stdin_buf("password\npassword\ny\n")? // Enter password twice, then remove original file
+    let output = util::main_cmd(["-q", &temp_file_path.to_string_lossy()])
+        .stdin_buf("password\npassword\ny\n")?
         .tty_override(true, true, true)
         .output()?;
-
+    assert_success(&output);
     assert_eq!(from_utf8(&output.stdout)?, "");
     let stderr = from_utf8(&output.stderr)?;
     assert!(stderr.starts_with(PASSWORD_PROMPT_MARKER));
     assert!(!stderr.contains(FILE_HEADER_MARKER));
     assert!(!stderr.contains(PROGRESS_MARKER));
     assert!(!stderr.contains(PROMPT_MARKER));
-    assert!(output.status.success());
-
     Ok(())
 }
 
 #[test]
-fn very_quiet_operation() -> Fallible<()> {
-    let rng = &mut thread_rng();
-    let (temp_file_path, _contents) = util::create_temp_file(rng, "")?;
+fn very_quiet_operation() -> Result<()> {
+    let dir = tempfile::TempDir::new()?;
+    let root = dir.path();
+    let mut rng = Prng::new(221);
+    let temp_file_path = util::create_file(root, "data", rng.bytes(2_048))?;
 
-    // Basic encoding from TTY, with 2 quiet flags
-    let output = util::main_cmd(&["-qq", temp_file_path.to_str().unwrap()])?
+    let output = util::main_cmd(["-qq", &temp_file_path.to_string_lossy()])
+        .stdin_buf("")?
         .tty_override(true, true, true)
         .output()?;
-
+    util::assert_clean_failure(&output);
     assert_eq!(from_utf8(&output.stdout)?, "");
     assert_eq!(from_utf8(&output.stderr)?, "");
-    assert!(!output.status.success()); // Not successful because the password can't be prompted
 
-    // Same, but with password file
-    let mut password_file = tempfile::NamedTempFile::new()?;
-    password_file.write_all(b"abc")?;
-    let password_file_path = password_file.path().to_str().unwrap();
-
-    let output = util::main_cmd(&[
+    let password_file_path = util::password_file(root, "pw", "abc")?;
+    let output = util::main_cmd([
         "-qq",
         "--password-file",
-        password_file_path,
-        temp_file_path.to_str().unwrap(),
-    ])?
+        &password_file_path.to_string_lossy(),
+        "-K",
+        &temp_file_path.to_string_lossy(),
+    ])
+    .stdin_buf("")?
     .tty_override(true, true, true)
     .output()?;
-
+    assert_success(&output);
     assert_eq!(from_utf8(&output.stdout)?, "");
     assert_eq!(from_utf8(&output.stderr)?, "");
-    assert!(output.status.success());
-
     Ok(())
 }
 
 #[test]
-fn pipe_encoding_decoding() -> Fallible<()> {
-    let mut password_file = tempfile::NamedTempFile::new()?;
-    password_file.write_all(b"abc")?;
-    let password_file_path = password_file.path().to_str().unwrap();
+fn pipe_encoding_decoding() -> Result<()> {
+    let dir = tempfile::TempDir::new()?;
+    let root = dir.path();
+    let password_file_path = util::password_file(root, "pw", "abc")?;
     let plaintext = b"abc123";
 
-    // Basic encoding with stdin and stdout piped; stderr is still TTY
-    let output = util::main_cmd(&["--password-file", password_file_path])?
+    let output = util::main_cmd(["--password-file", &password_file_path.to_string_lossy()])
         .stdin_buf(plaintext)?
         .tty_override(false, false, true)
         .output()?;
-
-    // In this case, do no output.
+    assert_success(&output);
     assert_eq!(from_utf8(&output.stderr)?, "");
-    assert!(output.status.success());
-
     let ciphertext = output.stdout;
-    assert_ne!(ciphertext.len(), 0);
+    assert!(!ciphertext.is_empty());
 
-    // Basic decoding from pipe
-    let output = util::main_cmd(&["-d", "--password-file", password_file_path])?
-        .stdin_buf(ciphertext)?
-        .tty_override(false, false, true)
-        .output()?;
-
+    let output = util::main_cmd([
+        "-d",
+        "--password-file",
+        &password_file_path.to_string_lossy(),
+    ])
+    .stdin_buf(ciphertext)?
+    .tty_override(false, false, true)
+    .output()?;
+    assert_success(&output);
     assert_eq!(&output.stdout, &plaintext);
     assert_eq!(from_utf8(&output.stderr)?, "");
-    assert!(output.status.success());
-
     Ok(())
 }
 
 #[test]
-fn pipe_tty_encoding_decoding() -> Fallible<()> {
+fn pipe_tty_encoding_decoding() -> Result<()> {
+    let dir = tempfile::TempDir::new()?;
+    let root = dir.path();
     let password = "password";
     let plaintext = "abc123";
 
-    // Basic encoding with TTY stdin; stderr is still TTY
-    let output = util::main_cmd(&[] as &[&str])?
+    let output = util::main_cmd([] as [&str; 0])
         .stdin_buf(format!("{}\n{}\n{}", password, password, plaintext))?
         .tty_override(true, false, true)
         .output()?;
-
-    // We expect some output, but not progress or prompt
+    assert_success(&output);
     let stderr = from_utf8(&output.stderr)?;
     assert!(stderr.starts_with(PASSWORD_PROMPT_MARKER));
     assert!(stderr.contains(FILE_HEADER_MARKER));
     assert!(!stderr.contains(PROGRESS_MARKER));
     assert!(!stderr.contains(PROMPT_MARKER));
-    assert!(output.status.success());
-
     let ciphertext = output.stdout;
-    assert_ne!(ciphertext.len(), 0);
+    assert!(!ciphertext.is_empty());
 
-    // Basic decoding from pipe to TTY
-    let mut password_file = tempfile::NamedTempFile::new()?;
-    writeln!(password_file, "{}", password)?;
-    let password_file_path = password_file.path().to_str().unwrap();
-
-    let output = util::main_cmd(&["-d", "--password-file", password_file_path])?
-        .stdin_buf(ciphertext)?
-        .tty_override(false, true, true)
-        .output()?;
-
+    let password_file_path = util::password_file(root, "pw", password)?;
+    let output = util::main_cmd([
+        "-d",
+        "--password-file",
+        &password_file_path.to_string_lossy(),
+    ])
+    .stdin_buf(ciphertext)?
+    .tty_override(false, true, true)
+    .output()?;
+    assert_success(&output);
     assert_eq!(from_utf8(&output.stdout)?, plaintext);
     let stderr = from_utf8(&output.stderr)?;
     assert!(!stderr.starts_with(PASSWORD_PROMPT_MARKER));
     assert!(stderr.contains(FILE_HEADER_MARKER));
     assert!(!stderr.contains(PROGRESS_MARKER));
     assert!(!stderr.contains(PROMPT_MARKER));
-    assert!(output.status.success());
+    Ok(())
+}
 
+#[test]
+fn empty_input_with_password_file_tty_progress_no_panic() -> Result<()> {
+    let dir = tempfile::TempDir::new()?;
+    let root = dir.path();
+    let empty_path = util::create_file(root, "empty", b"")?;
+    let password_file_path = util::password_file(root, "pw", "abc")?;
+
+    let output = util::main_cmd([
+        "--password-file",
+        &password_file_path.to_string_lossy(),
+        "-K",
+        &empty_path.to_string_lossy(),
+    ])
+    .stdin_buf("")?
+    .tty_override(true, true, true)
+    .output()?;
+    assert_success(&output);
+    assert!(empty_path.with_extension("ryp").exists());
+    std::fs::remove_file(&empty_path)?;
+
+    let enc_path = empty_path.with_extension("ryp");
+    let output = util::main_cmd([
+        "-d",
+        "--password-file",
+        &password_file_path.to_string_lossy(),
+        "-D",
+        &enc_path.to_string_lossy(),
+    ])
+    .stdin_buf("")?
+    .tty_override(true, true, true)
+    .output()?;
+    assert_success(&output);
+    assert_eq!(std::fs::read(&empty_path)?, b"");
     Ok(())
 }
