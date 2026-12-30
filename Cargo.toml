@@ -1,44 +1,40 @@
 [package]
 name = "ryp"
-version = "0.8.1"
+version = "0.8.2"
 authors = ["Alexander Shtuchkin <ashtuchkin@gmail.com>", "TerraBillion"]
-edition = "2018"
+edition = "2024"
+rust-version = "1.101.0"
 
 description = "TerraBillion RYP: versatile standalone command-line encryption tool"
 repository = "https://github.com/SHi-ON/ryp"
-homepage = "https://github.com/SHi-ON/ryp"
 
 license = "MIT"
 readme = "README.md"
 publish = false
 
 [dependencies]
-libsodium-sys = "0.2.2"
-prost = "0.5.*"
-bytes = "0.4.*"  # prost dependency
-crossbeam-channel = "0.3.*"
-getopts = "0.2.*"
-failure = "0.1.*"
-static_assertions = "0.3.*"
-
-# We use Rng/RngCore interfaces, but don't use random generator implementations - instead we reimplement
-# them using libsodium.
-rand = "0.7.*"
+anyhow = "1"
+getopts = "0.2"
+libsodium-sys-stable = "1.25"
+prost = "0.14"
+thiserror = "2"
 
 [target.'cfg(unix)'.dependencies]
-libc = "0.2.*"
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-winapi = {version = "0.3.*", features = ["processenv", "consoleapi", "wincon"]}
+windows-sys = { version = "0.101", features = ["Win32_System_Console"] }
 
 [dev-dependencies]
-tempfile = "3.0.*"
-hex-literal = "0.2.*"
-quickcheck = "0.8.*"
+hex-literal = "1"
+quickcheck = "1"
+tempfile = "3"
 
 [build-dependencies]
-prost-build = "0.5.*"
-failure = "0.1.*"
+prost-build = "0.14"
+protox = "0.10"
 
 [profile.release]
 lto = true
+strip = true
+codegen-units = 1

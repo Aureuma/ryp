@@ -1,39 +1,32 @@
 use crate::crypto::{
     AEADKey, AEADMac, AEADNonce, BoxMac, BoxNonce, CryptoError, CryptoInstantiationError,
     CryptoSystem, HMacKey, HMacOutput, HashOutput, KdfOutput, KdfSalt, PrivateKey, PublicKey,
-    Signature,
 };
 use libsodium_sys::{
     crypto_aead_aes256gcm_ABYTES, crypto_aead_aes256gcm_KEYBYTES, crypto_aead_aes256gcm_NPUBBYTES,
     crypto_aead_aes256gcm_decrypt_detached, crypto_aead_aes256gcm_encrypt_detached,
     crypto_aead_aes256gcm_is_available, crypto_aead_aes256gcm_keygen,
-    crypto_aead_aes256gcm_messagebytes_max, crypto_aead_chacha20poly1305_ietf_ABYTES,
-    crypto_aead_chacha20poly1305_ietf_KEYBYTES, crypto_aead_chacha20poly1305_ietf_NPUBBYTES,
+    crypto_aead_chacha20poly1305_ietf_ABYTES, crypto_aead_chacha20poly1305_ietf_KEYBYTES,
+    crypto_aead_chacha20poly1305_ietf_NPUBBYTES,
     crypto_aead_chacha20poly1305_ietf_decrypt_detached,
     crypto_aead_chacha20poly1305_ietf_encrypt_detached, crypto_aead_chacha20poly1305_ietf_keygen,
-    crypto_aead_chacha20poly1305_ietf_messagebytes_max, crypto_auth, crypto_auth_BYTES,
-    crypto_auth_KEYBYTES, crypto_box_BEFORENMBYTES, crypto_box_MACBYTES, crypto_box_NONCEBYTES,
-    crypto_box_PUBLICKEYBYTES, crypto_box_SECRETKEYBYTES, crypto_box_beforenm,
-    crypto_box_detached_afternm, crypto_box_open_detached_afternm, crypto_hash, crypto_hash_BYTES,
-    crypto_pwhash, crypto_pwhash_ALG_ARGON2ID13, crypto_pwhash_MEMLIMIT_INTERACTIVE,
-    crypto_pwhash_OPSLIMIT_INTERACTIVE, crypto_pwhash_SALTBYTES, crypto_sign_BYTES,
-    crypto_sign_PUBLICKEYBYTES, crypto_sign_SECRETKEYBYTES, crypto_sign_detached,
-    crypto_sign_ed25519_pk_to_curve25519, crypto_sign_ed25519_sk_to_curve25519,
-    crypto_sign_keypair, crypto_sign_verify_detached, randombytes_buf, sodium_init, sodium_memzero,
+    crypto_auth, crypto_auth_BYTES, crypto_auth_KEYBYTES, crypto_box_BEFORENMBYTES,
+    crypto_box_MACBYTES, crypto_box_NONCEBYTES, crypto_box_PUBLICKEYBYTES,
+    crypto_box_SECRETKEYBYTES, crypto_box_beforenm, crypto_box_detached_afternm,
+    crypto_box_open_detached_afternm, crypto_hash, crypto_hash_BYTES, crypto_pwhash,
+    crypto_pwhash_ALG_ARGON2ID13, crypto_pwhash_MEMLIMIT_INTERACTIVE,
+    crypto_pwhash_OPSLIMIT_INTERACTIVE, crypto_pwhash_SALTBYTES, crypto_sign_PUBLICKEYBYTES,
+    crypto_sign_SECRETKEYBYTES, crypto_sign_ed25519_pk_to_curve25519,
+    crypto_sign_ed25519_sk_to_curve25519, crypto_sign_keypair, randombytes_buf, sodium_init,
+    sodium_memzero,
 };
-use static_assertions::assert_eq_size;
 use std::convert::TryFrom;
 
-#[derive(Copy, Clone, Debug, PartialEq)]
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub enum AEADAlgorithm {
+    #[default]
     ChaCha20Poly1305Ietf = 1,
     AES256GCM = 2,
-}
-
-impl Default for AEADAlgorithm {
-    fn default() -> Self {
-        AEADAlgorithm::ChaCha20Poly1305Ietf
-    }
 }
 
 const ALL_AEAD_ALGORITHMS: &[AEADAlgorithm] = &[
@@ -105,8 +98,8 @@ impl CryptoSystem for LibSodiumCryptoSystem {
     }
 
     fn hmac(&self, message: &[u8], key: &HMacKey) -> Box<HMacOutput> {
-        assert_eq_size!(HMacKey, [u8; crypto_auth_KEYBYTES as usize]);
-        assert_eq_size!(HMacOutput, [u8; crypto_auth_BYTES as usize]);
+        const _: () = assert!(std::mem::size_of::<HMacKey>() == crypto_auth_KEYBYTES as usize);
+        const _: () = assert!(std::mem::size_of::<HMacOutput>() == crypto_auth_BYTES as usize);
         let mut result: Box<HMacOutput> = Default::default();
         unsafe {
             crypto_auth(
@@ -147,21 +140,22 @@ impl CryptoSystem for LibSodiumCryptoSystem {
         nonce: &AEADNonce,
         mac: &mut AEADMac,
     ) {
-        assert_eq_size!(
-            AEADKey,
-            [u8; crypto_aead_chacha20poly1305_ietf_KEYBYTES as usize]
+        const _: () = assert!(
+            std::mem::size_of::<AEADKey>() == crypto_aead_chacha20poly1305_ietf_KEYBYTES as usize
         );
-        assert_eq_size!(
-            AEADNonce,
-            [u8; crypto_aead_chacha20poly1305_ietf_NPUBBYTES as usize]
+        const _: () = assert!(
+            std::mem::size_of::<AEADNonce>()
+                == crypto_aead_chacha20poly1305_ietf_NPUBBYTES as usize
         );
-        assert_eq_size!(
-            AEADMac,
-            [u8; crypto_aead_chacha20poly1305_ietf_ABYTES as usize]
+        const _: () = assert!(
+            std::mem::size_of::<AEADMac>() == crypto_aead_chacha20poly1305_ietf_ABYTES as usize
         );
-        assert_eq_size!(AEADKey, [u8; crypto_aead_aes256gcm_KEYBYTES as usize]);
-        assert_eq_size!(AEADNonce, [u8; crypto_aead_aes256gcm_NPUBBYTES as usize]);
-        assert_eq_size!(AEADMac, [u8; crypto_aead_aes256gcm_ABYTES as usize]);
+        const _: () =
+            assert!(std::mem::size_of::<AEADKey>() == crypto_aead_aes256gcm_KEYBYTES as usize);
+        const _: () =
+            assert!(std::mem::size_of::<AEADNonce>() == crypto_aead_aes256gcm_NPUBBYTES as usize);
+        const _: () =
+            assert!(std::mem::size_of::<AEADMac>() == crypto_aead_aes256gcm_ABYTES as usize);
 
         match self.aead_algorithm {
             AEADAlgorithm::ChaCha20Poly1305Ietf => unsafe {
@@ -239,15 +233,6 @@ impl CryptoSystem for LibSodiumCryptoSystem {
         Ok(())
     }
 
-    fn aead_max_message_size(&self) -> usize {
-        match self.aead_algorithm {
-            AEADAlgorithm::ChaCha20Poly1305Ietf => unsafe {
-                crypto_aead_chacha20poly1305_ietf_messagebytes_max()
-            },
-            AEADAlgorithm::AES256GCM => unsafe { crypto_aead_aes256gcm_messagebytes_max() },
-        }
-    }
-
     fn generate_keypair(&self) -> (Box<PublicKey>, Box<PrivateKey>) {
         let mut public_key = Box::new([0u8; crypto_sign_PUBLICKEYBYTES as usize]);
         let mut private_key = Box::new([0u8; crypto_sign_SECRETKEYBYTES as usize]);
@@ -268,8 +253,8 @@ impl CryptoSystem for LibSodiumCryptoSystem {
         mac: &mut BoxMac,
     ) -> Result<(), CryptoError> {
         // NOTE: Public/private key lengths are asserted to be correct in `box_beforenm` below.
-        assert_eq_size!(BoxNonce, [u8; crypto_box_NONCEBYTES as usize]);
-        assert_eq_size!(BoxMac, [u8; crypto_box_MACBYTES as usize]);
+        const _: () = assert!(std::mem::size_of::<BoxNonce>() == crypto_box_NONCEBYTES as usize);
+        const _: () = assert!(std::mem::size_of::<BoxMac>() == crypto_box_MACBYTES as usize);
 
         let mut k: BoxBeforeNMKey = Default::default();
         box_beforenm(public_key, private_key, &mut k)?;
@@ -318,43 +303,8 @@ impl CryptoSystem for LibSodiumCryptoSystem {
         Ok(())
     }
 
-    fn sign(&self, message: &[u8], private_key: &PrivateKey, signature: &mut Signature) {
-        assert_eq_size!(PrivateKey, [u8; crypto_sign_SECRETKEYBYTES as usize]);
-        assert_eq_size!(PublicKey, [u8; crypto_sign_PUBLICKEYBYTES as usize]);
-        assert_eq_size!(Signature, [u8; crypto_sign_BYTES as usize]);
-        unsafe {
-            crypto_sign_detached(
-                signature.as_mut_ptr(),
-                std::ptr::null_mut(),
-                message.as_ptr(),
-                message.len() as u64,
-                private_key.as_ptr(),
-            );
-        }
-    }
-    fn verify(
-        &self,
-        message: &[u8],
-        public_key: &PublicKey,
-        signature: &Signature,
-    ) -> Result<(), CryptoError> {
-        // NOTE: signature and public/private key lengths are asserted to be correct above.
-        let res = unsafe {
-            crypto_sign_verify_detached(
-                signature.as_ptr(),
-                message.as_ptr(),
-                message.len() as u64,
-                public_key.as_ptr(),
-            )
-        };
-        if res != 0 {
-            return Err(CryptoError::InvalidSignature);
-        }
-        Ok(())
-    }
-
     fn key_derivation(&self, password: &str, salt: &KdfSalt) -> Box<KdfOutput> {
-        assert_eq_size!(KdfSalt, [u8; crypto_pwhash_SALTBYTES as usize]);
+        const _: () = assert!(std::mem::size_of::<KdfSalt>() == crypto_pwhash_SALTBYTES as usize);
         let mut output: Box<KdfOutput> = Default::default();
         let password = password.as_bytes();
 
@@ -388,8 +338,8 @@ fn box_beforenm(
 ) -> Result<(), CryptoError> {
     // NOTE: We always use Ed25519 public/private keys outside this module. To get Curve25519 keys,
     // we always convert them first.
-    assert_eq_size!(PrivateKey, [u8; crypto_sign_SECRETKEYBYTES as usize]);
-    assert_eq_size!(PublicKey, [u8; crypto_sign_PUBLICKEYBYTES as usize]);
+    const _: () = assert!(std::mem::size_of::<PrivateKey>() == crypto_sign_SECRETKEYBYTES as usize);
+    const _: () = assert!(std::mem::size_of::<PublicKey>() == crypto_sign_PUBLICKEYBYTES as usize);
 
     let mut curve25519_pk = [0u8; crypto_box_PUBLICKEYBYTES as usize];
     let mut curve25519_sk = [0u8; crypto_box_SECRETKEYBYTES as usize];
@@ -430,12 +380,12 @@ fn wipe_buf(buf: &mut [u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::crypto::{AEAD_MAC_LEN, BOX_MAC_LEN, SIGNATURE_LEN};
-    use failure::Fallible;
+    use crate::crypto::{AEAD_MAC_LEN, BOX_MAC_LEN};
+
     use hex_literal::hex;
 
     #[test]
-    fn test_hash_hmac() -> Fallible<()> {
+    fn test_hash_hmac() -> anyhow::Result<()> {
         let cryptosys = LibSodiumCryptoSystem::new(Default::default())?;
 
         // Test vectors for SHA512 hash (first 32 bytes)
@@ -468,11 +418,14 @@ mod tests {
     }
 
     #[test]
-    fn test_aead() -> Fallible<()> {
+    fn test_aead() -> anyhow::Result<()> {
         for &algo in ALL_AEAD_ALGORITHMS {
+            if algo == AEADAlgorithm::AES256GCM
+                && unsafe { crypto_aead_aes256gcm_is_available() } == 0
+            {
+                continue;
+            }
             let cryptosys = LibSodiumCryptoSystem::new(algo)?;
-
-            assert!(cryptosys.aead_max_message_size() > 1024 * 1024 * 1024);
 
             let plaintext = b"Secret payload";
             let additional_data = b"some data";
@@ -488,7 +441,7 @@ mod tests {
 
             // Encrypt..
             message.copy_from_slice(plaintext);
-            cryptosys.aead_encrypt(&mut message, additional_data, &secret_key, &nonce, &mut mac);
+            cryptosys.aead_encrypt(&mut message, additional_data, secret_key, nonce, &mut mac);
 
             // .. message must be encoded in-place and mac must be filled.
             assert_ne!(mac, AEADMac::default());
@@ -496,7 +449,7 @@ mod tests {
             let ciphertext = message.clone();
 
             // Check successful decryption works
-            cryptosys.aead_decrypt(&mut message, additional_data, &secret_key, &nonce, &mac)?;
+            cryptosys.aead_decrypt(&mut message, additional_data, secret_key, nonce, &mac)?;
             assert_eq!(message, plaintext);
 
             // If decryption fails, message must be zeroed out.
@@ -504,8 +457,8 @@ mod tests {
             let res = cryptosys.aead_decrypt(
                 &mut message,
                 additional_data,
-                &different_secret_key,
-                &nonce,
+                different_secret_key,
+                nonce,
                 &mac,
             );
             assert_eq!(res, Err(CryptoError::InvalidCiphertext));
@@ -515,8 +468,8 @@ mod tests {
             let res = cryptosys.aead_decrypt(
                 &mut message,
                 additional_data,
-                &secret_key,
-                &different_nonce,
+                secret_key,
+                different_nonce,
                 &mac,
             );
             assert_eq!(res, Err(CryptoError::InvalidCiphertext));
@@ -528,8 +481,8 @@ mod tests {
             let res = cryptosys.aead_decrypt(
                 &mut message,
                 additional_data,
-                &secret_key,
-                &nonce,
+                secret_key,
+                nonce,
                 &different_mac,
             );
             assert_eq!(res, Err(CryptoError::InvalidCiphertext));
@@ -540,8 +493,8 @@ mod tests {
             let res = cryptosys.aead_decrypt(
                 &mut message,
                 different_additional_data,
-                &secret_key,
-                &nonce,
+                secret_key,
+                nonce,
                 &mac,
             );
             assert_eq!(res, Err(CryptoError::InvalidCiphertext));
@@ -551,8 +504,13 @@ mod tests {
     }
 
     #[test]
-    fn test_aead_easy() -> Fallible<()> {
+    fn test_aead_easy() -> anyhow::Result<()> {
         for &algo in ALL_AEAD_ALGORITHMS {
+            if algo == AEADAlgorithm::AES256GCM
+                && unsafe { crypto_aead_aes256gcm_is_available() } == 0
+            {
+                continue;
+            }
             let cryptosys = LibSodiumCryptoSystem::new(algo)?;
 
             let plaintext = b"Secret payload";
@@ -575,7 +533,7 @@ mod tests {
     }
 
     #[test]
-    fn test_box() -> Fallible<()> {
+    fn test_box() -> anyhow::Result<()> {
         let cryptosys = LibSodiumCryptoSystem::new(Default::default())?;
 
         let (alice_pk, alice_sk) = cryptosys.generate_keypair();
@@ -588,25 +546,25 @@ mod tests {
 
         // Encrypt a message from Alice to Bob
         message.copy_from_slice(plaintext);
-        cryptosys.box_encrypt(&mut message, &bob_pk, &alice_sk, &nonce, &mut mac)?;
+        cryptosys.box_encrypt(&mut message, &bob_pk, &alice_sk, nonce, &mut mac)?;
 
         assert_ne!(message, plaintext);
         assert_ne!(mac, BoxMac::default());
         let ciphertext = message.clone();
 
         // Bob decrypts it
-        cryptosys.box_decrypt(&mut message, &alice_pk, &bob_sk, &nonce, &mac)?;
+        cryptosys.box_decrypt(&mut message, &alice_pk, &bob_sk, nonce, &mac)?;
         assert_eq!(message, plaintext);
 
         // Alice should be able to decrypt it too.
         message.copy_from_slice(&ciphertext);
-        cryptosys.box_decrypt(&mut message, &bob_pk, &alice_sk, &nonce, &mac)?;
+        cryptosys.box_decrypt(&mut message, &bob_pk, &alice_sk, nonce, &mac)?;
         assert_eq!(message, plaintext);
 
         // Check decrypt fails if we use incorrect key
         message.copy_from_slice(&ciphertext);
         let (_, different_sk) = cryptosys.generate_keypair();
-        let res = cryptosys.box_decrypt(&mut message, &alice_pk, &different_sk, &nonce, &mac);
+        let res = cryptosys.box_decrypt(&mut message, &alice_pk, &different_sk, nonce, &mac);
         assert_eq!(res, Err(CryptoError::InvalidCiphertext));
 
         message.copy_from_slice(&ciphertext);
@@ -618,14 +576,14 @@ mod tests {
         message.copy_from_slice(&ciphertext);
         let mut different_mac = mac;
         different_mac[0] ^= 1;
-        let res = cryptosys.box_decrypt(&mut message, &alice_pk, &bob_sk, &nonce, &different_mac);
+        let res = cryptosys.box_decrypt(&mut message, &alice_pk, &bob_sk, nonce, &different_mac);
         assert_eq!(res, Err(CryptoError::InvalidCiphertext));
 
         Ok(())
     }
 
     #[test]
-    fn test_box_easy() -> Fallible<()> {
+    fn test_box_easy() -> anyhow::Result<()> {
         let cryptosys = LibSodiumCryptoSystem::new(Default::default())?;
 
         let (alice_pk, alice_sk) = cryptosys.generate_keypair();
@@ -635,53 +593,79 @@ mod tests {
         let nonce = b"rypt\0\0\0\0\0\0\0\0rypt\0\0\0\0\0\0\0\0";
 
         // Alice sends to Bob and Bob decrypts it.
-        let ciphertext = cryptosys.box_encrypt_easy(plaintext, &bob_pk, &alice_sk, &nonce)?;
-        let plaintext_res = cryptosys.box_decrypt_easy(&ciphertext, &alice_pk, &bob_sk, &nonce)?;
+        let ciphertext = cryptosys.box_encrypt_easy(plaintext, &bob_pk, &alice_sk, nonce)?;
+        let plaintext_res = cryptosys.box_decrypt_easy(&ciphertext, &alice_pk, &bob_sk, nonce)?;
         assert_eq!(plaintext_res, plaintext);
 
-        let ciphertext_empty = cryptosys.box_encrypt_easy(b"", &bob_pk, &alice_sk, &nonce)?;
+        let ciphertext_empty = cryptosys.box_encrypt_easy(b"", &bob_pk, &alice_sk, nonce)?;
         assert_eq!(ciphertext_empty.len(), BOX_MAC_LEN);
 
         let plaintext_empty =
-            cryptosys.box_decrypt_easy(&ciphertext_empty, &alice_pk, &bob_sk, &nonce)?;
+            cryptosys.box_decrypt_easy(&ciphertext_empty, &alice_pk, &bob_sk, nonce)?;
         assert_eq!(plaintext_empty, b"");
         Ok(())
     }
 
     #[test]
-    fn test_signatures() -> Fallible<()> {
+    fn test_key_derivation() -> anyhow::Result<()> {
         let cryptosys = LibSodiumCryptoSystem::new(Default::default())?;
 
-        let (alice_pk, alice_sk) = cryptosys.generate_keypair();
+        let mut salt = [0u8; 16];
+        salt[..7].copy_from_slice(b"kdfsalt");
+        let salt: &[_; 16] = &salt;
+        let secret_key = cryptosys.key_derivation("password", salt);
 
-        let plaintext = b"Secret payload";
-
-        let mut signature = [0u8; SIGNATURE_LEN];
-        cryptosys.sign(plaintext, &alice_sk, &mut signature);
-
-        let res = cryptosys.verify(plaintext, &alice_pk, &signature);
-        assert_eq!(res, Ok(()));
-
-        signature[0] ^= 1;
-        let res = cryptosys.verify(plaintext, &alice_pk, &signature);
-        assert_eq!(res, Err(CryptoError::InvalidSignature));
-
+        assert_eq!(
+            *secret_key,
+            hex!("2c8842d5eeecd69b0795046a6cb107eb42cc8cb514c96c387c88a1a1bc3a10d8")
+        );
         Ok(())
     }
 
     #[test]
-    fn test_key_derivation() -> Fallible<()> {
-        let cryptosys = LibSodiumCryptoSystem::new(Default::default())?;
-
-        let salt = b"kdfsalt\0\0\0\0\0\0\0\0\0";
-        let secret_key = cryptosys.key_derivation("password", &salt);
-
-        assert_ne!(*secret_key, KdfOutput::default());
+    fn test_aead_chacha20poly1305_rfc8439() -> anyhow::Result<()> {
+        let cryptosys = LibSodiumCryptoSystem::new(AEADAlgorithm::ChaCha20Poly1305Ietf)?;
+        let key: &[_; 32] =
+            &hex!("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f");
+        let nonce: &[_; 12] = &hex!("070000004041424344454647");
+        let aad = hex!("50515253c0c1c2c3c4c5c6c7");
+        let plaintext = b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
+        let mut message = plaintext.to_vec();
+        let mut mac = AEADMac::default();
+        cryptosys.aead_encrypt(&mut message, &aad, key, nonce, &mut mac);
+        assert_eq!(
+            &message[..],
+            &hex!(
+                "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b6116"
+            )[..]
+        );
+        assert_eq!(mac, hex!("1ae10b594f09e26a7e902ecbd0600691"));
         Ok(())
     }
 
     #[test]
-    fn test_random() -> Fallible<()> {
+    fn test_aead_aes256gcm_vector() -> anyhow::Result<()> {
+        if unsafe { crypto_aead_aes256gcm_is_available() } == 0 {
+            return Ok(());
+        }
+        let cryptosys = LibSodiumCryptoSystem::new(AEADAlgorithm::AES256GCM)?;
+        let key: &[_; 32] =
+            &hex!("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+        let nonce: &[_; 12] = &hex!("000102030405060708090a0b");
+        let mut message =
+            hex!("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f").to_vec();
+        let mut mac = AEADMac::default();
+        cryptosys.aead_encrypt(&mut message, b"", key, nonce, &mut mac);
+        assert_eq!(
+            &message[..],
+            &hex!("4703d418c1e0c41c85489d80bde4766293c79527e46e496b207eff9e01741ead")[..]
+        );
+        assert_eq!(mac, hex!("5edddc5074044e2282b432b3f2d8f673"));
+        Ok(())
+    }
+
+    #[test]
+    fn test_random() -> anyhow::Result<()> {
         let cryptosys = LibSodiumCryptoSystem::new(Default::default())?;
 
         let mut bytes = [0u8; 16];

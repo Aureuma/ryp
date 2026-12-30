@@ -30,13 +30,6 @@ impl Gf256 {
         unsafe { std::slice::from_raw_parts_mut(s.as_mut_ptr() as *mut Gf256, s.len()) }
     }
 
-    //noinspection ALL
-    #[inline]
-    pub fn to_bytes(s: &[Gf256]) -> &[u8] {
-        // NOTE: This is safe because Gf256 is repr(transparent)
-        unsafe { std::slice::from_raw_parts(s.as_ptr() as *const u8, s.len()) }
-    }
-
     #[inline]
     pub fn to_bytes_mut(s: &mut [Gf256]) -> &mut [u8] {
         // NOTE: This is safe because Gf256 is repr(transparent)
@@ -135,10 +128,10 @@ impl SubAssign<Gf256> for Gf256 {
 impl Mul<Gf256> for Gf256 {
     type Output = Gf256;
     fn mul(self, rhs: Gf256) -> Self::Output {
-        if let Some(log1) = self.log() {
-            if let Some(log2) = rhs.log() {
-                return Gf256::exp(log1 + log2);
-            }
+        if let Some(log1) = self.log()
+            && let Some(log2) = rhs.log()
+        {
+            return Gf256::exp(log1 + log2);
         }
         Gf256(0)
     }
@@ -175,8 +168,8 @@ mod tests {
     // NOTE: Tests are borrowed from https://github.com/SpinResearch/RustySecrets
 
     impl Arbitrary for Gf256 {
-        fn arbitrary<G: Gen>(gen: &mut G) -> Gf256 {
-            Gf256(u8::arbitrary(gen))
+        fn arbitrary(g: &mut Gen) -> Gf256 {
+            Gf256(u8::arbitrary(g))
         }
     }
 

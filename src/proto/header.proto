@@ -41,6 +41,7 @@ message CompositeKey {
     //   * threshold = 1 (or default 0) - any one key part is sufficient ("OR" operation), just use any of them directly.
     //   * threshold = N - all key parts are required ("AND" operation); to get the resulting key, do a bitwise-XOR.
     //   * 1 < threshold < N - use Shamir's Secret Sharing scheme. NOTE: Currently N is limited to 255 in this case.
+    //
     // NOTE: Total number of key parts N is not the same as key_parts.len() because one EncryptedKeyParts can provide
     // multiple key parts (see num_key_parts field)
     uint64 threshold = 1;

@@ -1,40 +1,33 @@
 /// Threshold Secret Sharing scheme
 /// See https://en.wikipedia.org/wiki/Shamir%27s_Secret_Sharing
 /// Based on https://tools.ietf.org/id/draft-mcgrew-tss-03.html
-use failure::Fail;
-
 use crate::shamir::gf256::Gf256;
-use std::convert::TryInto;
 
 mod gf256;
 
-#[derive(Debug, Fail)]
+#[derive(Debug, thiserror::Error)]
 pub enum SecretShareError {
-    #[fail(display = "Threshold must be positive")]
+    #[error("Threshold must be positive")]
     ZeroThreshold,
 
-    #[fail(
-        display = "Not enough shares to reconstruct the secret (need {}, given {})",
-        threshold, num_shares
-    )]
+    #[error("Not enough shares to reconstruct the secret (need {threshold}, given {num_shares})")]
     NotEnoughShares { num_shares: usize, threshold: usize },
 
-    #[fail(
-        display = "Too many shares requested ({}); current algorithm only supports up to {}",
-        num_shares, max_shares
+    #[error(
+        "Too many shares requested ({num_shares}); current algorithm only supports up to {max_shares}"
     )]
     TooManySharesRequested {
         num_shares: usize,
         max_shares: usize,
     },
 
-    #[fail(display = "Shares of different length provided")]
+    #[error("Shares of different length provided")]
     DifferentLengthShares,
 
-    #[fail(display = "Share index {} is too large (max is {})", idx, max_idx)]
+    #[error("Share index {idx} is too large (max is {max_idx})")]
     ShareIndexTooLarge { idx: usize, max_idx: usize },
 
-    #[fail(display = "Two or more shares given with the same index")]
+    #[error("Two or more shares given with the same index")]
     SharesWithSameIndices,
 }
 
@@ -43,11 +36,11 @@ pub const MAX_SHARES: usize = 255;
 /// Create `num_shares` secret shares, each represented as `Vec<u8>` with the same size as `secret`,
 /// so that it's possible to reconstruct the `secret` using any `threshold` number of shares.
 /// Requires a strong random generator.
-pub fn create_secret_shares<R: rand::Rng + rand::CryptoRng>(
+pub fn create_secret_shares(
     secret: &[u8],
     num_shares: usize,
     threshold: usize,
-    rng: &mut R,
+    fill_random: &mut dyn FnMut(&mut [u8]),
 ) -> Result<Vec<Vec<u8>>, SecretShareError> {
     if threshold == 0 {
         return Err(SecretShareError::ZeroThreshold);
@@ -84,7 +77,7 @@ pub fn create_secret_shares<R: rand::Rng + rand::CryptoRng>(
 
     let mut random = vec![Gf256::zero(); secret_len];
     for _ in 1..threshold {
-        rng.fill(Gf256::to_bytes_mut(&mut random));
+        fill_random(Gf256::to_bytes_mut(&mut random));
 
         for (x, xi, share) in shares_gf256.iter_mut() {
             *xi *= *x;
@@ -127,9 +120,10 @@ pub fn recover_secret(
     let shares: Vec<(Gf256, &[Gf256])> = shares[..threshold]
         .iter()
         .map(|(idx, share)| {
-            let idx = (idx + 1)
-                .try_into()
-                .map_err(|_| SecretShareError::ShareIndexTooLarge {
+            let idx = idx
+                .checked_add(1)
+                .and_then(|v| u8::try_from(v).ok())
+                .ok_or(SecretShareError::ShareIndexTooLarge {
                     idx: *idx,
                     max_idx: MAX_SHARES,
                 })?;
@@ -163,14 +157,14 @@ pub fn recover_secret(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use failure::Fallible;
-    use rand::thread_rng;
+    use crate::crypto::instantiate_crypto_system;
 
     #[test]
-    fn basic_test() -> Fallible<()> {
+    fn basic_test() -> anyhow::Result<()> {
         let secret = b"secret-secret";
         let threshold = 3;
-        let mut rng = thread_rng();
+        let cryptosys = instantiate_crypto_system(Default::default())?;
+        let mut rng = |b: &mut [u8]| cryptosys.fill_random_bytes(b);
 
         let shares = create_secret_shares(secret, 5, threshold, &mut rng)?;
 
@@ -203,5 +197,22 @@ mod tests {
         );
 
         Ok(())
+    }
+
+    #[test]
+    fn recover_share_index_too_large() {
+        let share = [1u8, 2, 3];
+        assert!(matches!(
+            recover_secret(&[(usize::MAX, share)], 1),
+            Err(SecretShareError::ShareIndexTooLarge { .. })
+        ));
+        assert!(matches!(
+            recover_secret(&[(255usize, share)], 1),
+            Err(SecretShareError::ShareIndexTooLarge { .. })
+        ));
+        assert!(matches!(
+            recover_secret(&[(usize::MAX, share), (0usize, share)], 2),
+            Err(SecretShareError::ShareIndexTooLarge { .. })
+        ));
     }
 }

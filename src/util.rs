@@ -1,4 +1,3 @@
-use failure::{Fail, Fallible};
 use prost::Message;
 use std::fs::Metadata;
 use std::time::Duration;
@@ -12,7 +11,7 @@ pub fn human_file_size(val: usize) -> String {
     let divider = 2.0f64.powi(scale_idx * 10);
 
     let places = if scale_idx == 0 { 0 } else { 2 };
-    let scale = SCALES[(scale_idx as usize)];
+    let scale = SCALES[scale_idx as usize];
     format!("{:.*} {}", places, (val as f64 / divider), scale)
 }
 
@@ -66,15 +65,15 @@ pub fn to_hex_string_checksummed(bytes: impl AsRef<[u8]>) -> String {
         .collect()
 }
 
-#[derive(Fail, Debug, PartialEq)]
+#[derive(thiserror::Error, Debug, PartialEq)]
 pub enum ParseHexError {
-    #[fail(display = "Invalid character: {}", _0)]
+    #[error("Invalid character: {}", _0)]
     InvalidChar(char),
 
-    #[fail(display = "Odd number of hex characters")]
+    #[error("Odd number of hex characters")]
     InvalidLength,
 
-    #[fail(display = "Invalid public key checksum (use --force to skip this check)")]
+    #[error("Invalid public key checksum (use --force to skip this check)")]
     InvalidChecksum(Vec<u8>),
 }
 
@@ -116,7 +115,7 @@ pub fn try_parse_hex_string_checksummed(input_string: &str) -> Result<Vec<u8>, P
 }
 
 #[inline]
-pub fn serialize_proto<T: Message>(message: &T) -> Fallible<Vec<u8>> {
+pub fn serialize_proto<T: Message>(message: &T) -> anyhow::Result<Vec<u8>> {
     let mut buf = vec![];
     message.encode(&mut buf)?;
     Ok(buf)
@@ -154,7 +153,7 @@ mod tests {
         assert_eq!(human_file_size(1100), "1.07 KiB");
         assert_eq!(human_file_size(10240), "10.00 KiB");
         assert_eq!(human_file_size(1024 * 1024), "1.00 MiB");
-        assert_eq!(human_file_size(std::usize::MAX), "16.00 EiB");
+        assert_eq!(human_file_size(usize::MAX), "16.00 EiB");
     }
 
     #[test]
@@ -174,7 +173,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_hex_test() -> Fallible<()> {
+    fn parse_hex_test() -> anyhow::Result<()> {
         assert_eq!(try_parse_hex_string("31323361626378797A")?, b"123abcxyz");
         assert_eq!(try_parse_hex_string("31 32 33")?, b"123");
         assert_eq!(try_parse_hex_string("")?, b"");

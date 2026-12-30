@@ -1,7 +1,5 @@
-use failure::{Error, Fail};
-
-#[derive(Fail, Debug)]
-#[fail(display = "")]
+#[derive(thiserror::Error, Debug)]
+#[error("")]
 pub struct CompositeError {
-    pub errors: Vec<Error>,
+    pub errors: Vec<anyhow::Error>,
 }
