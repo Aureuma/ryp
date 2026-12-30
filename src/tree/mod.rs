@@ -7,6 +7,7 @@
 pub mod decode;
 pub mod name;
 pub mod records;
+pub mod walk;
 
 /// First bytes of a directory payload: the magic and version 1.
 pub const PREFIX: &[u8; 5] = b"RYPD\x01";
