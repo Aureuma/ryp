@@ -71,6 +71,7 @@ pub fn crypt_streams(
                 chunk_size,
                 &mut |bytes| progress_printer.print_progress(bytes),
             )
+            .map(drop)
         })();
 
         match res {

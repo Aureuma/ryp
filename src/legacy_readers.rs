@@ -41,7 +41,8 @@ fn seal(kind: PayloadKind, fast: bool, payload: &[u8]) -> Vec<u8> {
     let mut output = file.reopen().unwrap();
     write_header(&mut output, &header).unwrap();
     let input = Box::new(std::io::Cursor::new(payload.to_vec()));
-    convert_stream(codec, input, Box::new(output), chunk_size, &mut |_| ()).unwrap();
+    let output: crate::Writer = Box::new(output);
+    convert_stream(codec, input, output, chunk_size, &mut |_| ()).unwrap();
     std::fs::read(file.path()).unwrap()
 }
 

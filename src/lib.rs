@@ -2,6 +2,8 @@
 #![allow(clippy::type_complexity)]
 #![deny(bare_trait_objects)]
 
+#[allow(dead_code)]
+mod cancel;
 pub mod cli;
 pub mod commands;
 mod credentials;
