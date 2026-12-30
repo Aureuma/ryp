@@ -1,0 +1,13 @@
+# ProjectFiles/ with .note (three bytes, abc), Empty/ and People/A (empty file).
+52 59 50 44 01
+# FILE ".note" 3 "abc"
+02 0500 2e6e6f7465 0300000000000000 616263
+# ENTER "Empty", LEAVE
+01 0500 456d707479
+03
+# ENTER "People", FILE "A" 0, LEAVE
+01 0600 50656f706c65
+02 0100 41 0000000000000000
+03
+# END
+00

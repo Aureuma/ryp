@@ -4,6 +4,7 @@ use crate::header_crypto::{decrypt_header, encrypt_header};
 use crate::header_io::{read_header, write_header};
 use crate::io_streams::InputOutputStream;
 use crate::progress::ProgressPrinter;
+use crate::proto::ryp::PayloadKind;
 use crate::stream_pipeline;
 use crate::ui::UI;
 
@@ -45,14 +46,20 @@ pub fn crypt_streams(
             // 2. Read/write file header and prepare stream converter.
             let (stream_converter, chunk_size) = match direction {
                 CryptDirectionOpts::Encrypt(opts) => {
-                    let (file_header, stream_converter, chunk_size) = encrypt_header(opts)?;
+                    let (file_header, stream_converter, chunk_size) =
+                        encrypt_header(opts, PayloadKind::RawBytes)?;
                     write_header(&mut output_stream, &file_header)?;
                     (stream_converter, chunk_size)
                 }
                 CryptDirectionOpts::Decrypt(opts) => {
                     let (file_header, num_bytes_read) = read_header(&mut input_stream)?;
                     progress_printer.print_progress(num_bytes_read);
-                    decrypt_header(&file_header, opts)?
+                    let header = decrypt_header(&file_header, opts)?;
+                    anyhow::ensure!(
+                        header.payload_kind == PayloadKind::RawBytes,
+                        "This file contains a directory."
+                    );
+                    (header.codec, header.chunk_size)
                 }
             };
 

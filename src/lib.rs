@@ -10,6 +10,8 @@ pub mod errors;
 mod header_crypto;
 mod header_io;
 mod io_streams;
+#[cfg(test)]
+mod legacy_readers;
 mod progress;
 mod proto;
 mod shamir;
