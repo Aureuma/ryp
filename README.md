@@ -156,7 +156,34 @@ compare numbers only when the runner and its CPU are the same. [All runs](benchm
 kept, with more on how to read them.
 
 <!-- benchmarks:start -->
-No run is recorded yet.
+As of 2026-12-30: ryp 0.10.0 on ubuntu-24.04-arm, Neoverse-N2, 4 cores.
+
+| Metric | Median | Against the v0.10.0 code, same run |
+|---|--:|--:|
+| Encrypt, 1 KiB files | 1308 files/s | baseline |
+| Decrypt, 1 KiB files | 1345 files/s | baseline |
+| Encrypt, 1 MiB files | 289 MiB/s | baseline |
+| Decrypt, 1 MiB files | 293 MiB/s | baseline |
+| Encrypt, 256 MiB stream | 442 MiB/s | baseline |
+| Decrypt, 256 MiB stream | 443 MiB/s | baseline |
+| Encrypt, 256 MiB stream, `--fast` | 2977 MiB/s | baseline |
+| Decrypt, 256 MiB stream, `--fast` | 3045 MiB/s | baseline |
+| Encrypt, 1 KiB stream, password | 6.8 runs/s | baseline |
+| Decrypt, 1 KiB stream, password | 6.9 runs/s | baseline |
+| Encrypt, 1 KiB files, public key | 1172 files/s | baseline |
+| Decrypt, 1 KiB files, public key | 1204 files/s | baseline |
+| Encrypt, 1 KiB files, 2 of 3 keys | 1268 files/s | baseline |
+| Decrypt, 1 KiB files, 2 of 3 keys | 1309 files/s | baseline |
+
+Other tools on the same machine, one 256 MiB file, best of three:
+
+| Tool | Version | Data authenticated | Encrypt, MiB/s | Decrypt, MiB/s |
+|---|---|---|--:|--:|
+| `ryp` | 0.10.0 | yes | 442 | 443 |
+| `ryp --fast` | 0.10.0 | yes | 2971 | 3046 |
+| `age` | 1.1.1 | yes | 561 | 510 |
+| `gpg -c` | 2.4.4 | at the end | 476 | 577 |
+| `openssl enc` | 3.0.13 | no | 1232 | 1120 |
 <!-- benchmarks:end -->
 
 `gpg` and `openssl` run with a password, whose derivation is part of their time.
