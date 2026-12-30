@@ -10,11 +10,9 @@ pub fn init_console() {
 // In Windows we need to explicitly enable processing of terminal sequences.
 #[cfg(windows)]
 pub fn init_console() {
-    use winapi::um::{
-        consoleapi::{GetConsoleMode, SetConsoleMode},
-        processenv::GetStdHandle,
-        winbase::STD_ERROR_HANDLE,
-        wincon::{DISABLE_NEWLINE_AUTO_RETURN, ENABLE_VIRTUAL_TERMINAL_PROCESSING},
+    use windows_sys::Win32::System::Console::{
+        DISABLE_NEWLINE_AUTO_RETURN, ENABLE_VIRTUAL_TERMINAL_PROCESSING, GetConsoleMode,
+        GetStdHandle, STD_ERROR_HANDLE, SetConsoleMode,
     };
 
     unsafe {
@@ -31,24 +29,10 @@ pub fn init_console() {
 }
 
 #[cfg(unix)]
-pub fn is_tty(stream: &dyn std::os::unix::io::AsRawFd) -> bool {
-    unsafe { libc::isatty(stream.as_raw_fd()) == 1 }
-}
-
-#[cfg(windows)]
-pub fn is_tty(stream: &dyn std::os::windows::io::AsRawHandle) -> bool {
-    use winapi::um::consoleapi::GetConsoleMode;
-    unsafe { GetConsoleMode(stream.as_raw_handle(), &mut 0u32) != 0 }
-}
-
-// Code is taken from https://stackoverflow.com/a/1455007/325300
-// and https://github.com/dtolnay/isatty/blob/master/src/lib.rs
-
-#[cfg(unix)]
 pub fn set_stdin_echo(enable: bool) {
     // NOTE: We can't use e.g. termion::input::TermRead::read_passwd because it doesn't work
     // when stdout is redirected to a file.
-    use libc::{tcgetattr, tcsetattr, ECHO, STDIN_FILENO, TCSANOW};
+    use libc::{ECHO, STDIN_FILENO, TCSANOW, tcgetattr, tcsetattr};
     unsafe {
         let mut tty = std::mem::zeroed();
         tcgetattr(STDIN_FILENO, &mut tty);
@@ -63,11 +47,8 @@ pub fn set_stdin_echo(enable: bool) {
 
 #[cfg(windows)]
 pub fn set_stdin_echo(enable: bool) {
-    use winapi::um::{
-        consoleapi::{GetConsoleMode, SetConsoleMode},
-        processenv::GetStdHandle,
-        winbase::STD_INPUT_HANDLE,
-        wincon::ENABLE_ECHO_INPUT,
+    use windows_sys::Win32::System::Console::{
+        ENABLE_ECHO_INPUT, GetConsoleMode, GetStdHandle, STD_INPUT_HANDLE, SetConsoleMode,
     };
 
     unsafe {

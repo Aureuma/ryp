@@ -1,5 +1,3 @@
-use failure::Fallible;
-
 use crate::commands::{CryptDirectionOpts, CryptOptions, InputCleanupPolicy};
 use crate::errors::CompositeError;
 use crate::header_crypto::{decrypt_header, encrypt_header};
@@ -14,7 +12,7 @@ pub fn crypt_streams(
     opts: &CryptOptions,
     direction: &CryptDirectionOpts,
     ui: &dyn UI,
-) -> Fallible<()> {
+) -> anyhow::Result<()> {
     let total_files = io_streams.len();
     let mut success_cleanup_cbs = vec![];
     let mut errors = vec![];
@@ -27,7 +25,7 @@ pub fn crypt_streams(
 
             let mut progress_printer = ProgressPrinter::new(ui);
             progress_printer.print_file_header(
-                &input.path(),
+                input.path(),
                 output.as_ref().ok().map(|s| s.path()),
                 file_idx,
                 total_files,
@@ -47,14 +45,14 @@ pub fn crypt_streams(
             // 2. Read/write file header and prepare stream converter.
             let (stream_converter, chunk_size) = match direction {
                 CryptDirectionOpts::Encrypt(opts) => {
-                    let (file_header, stream_converter, chunk_size) = encrypt_header(&opts)?;
+                    let (file_header, stream_converter, chunk_size) = encrypt_header(opts)?;
                     write_header(&mut output_stream, &file_header)?;
                     (stream_converter, chunk_size)
                 }
                 CryptDirectionOpts::Decrypt(opts) => {
                     let (file_header, num_bytes_read) = read_header(&mut input_stream)?;
                     progress_printer.print_progress(num_bytes_read);
-                    decrypt_header(&file_header, &opts)?
+                    decrypt_header(&file_header, opts)?
                 }
             };
 

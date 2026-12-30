@@ -1,11 +1,11 @@
 use std::env;
+use std::io::IsTerminal;
 
 use ryp::{
-    self,
+    self, Reader, Writer,
     errors::CompositeError,
-    terminal::{init_console, is_tty},
+    terminal::init_console,
     ui::{BasicUI, UI},
-    Reader, Writer,
 };
 
 fn main() {
@@ -16,9 +16,9 @@ fn main() {
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     let stderr = std::io::stderr();
-    let stdin_is_tty = is_tty(&stdin) || env::var("RYP_STDIN_TTY_OVERRIDE").is_ok();
-    let stdout_is_tty = is_tty(&stdout) || env::var("RYP_STDOUT_TTY_OVERRIDE").is_ok();
-    let stderr_is_tty = is_tty(&stderr) || env::var("RYP_STDERR_TTY_OVERRIDE").is_ok();
+    let stdin_is_tty = stdin.is_terminal() || env::var("RYP_STDIN_TTY_OVERRIDE").is_ok();
+    let stdout_is_tty = stdout.is_terminal() || env::var("RYP_STDOUT_TTY_OVERRIDE").is_ok();
+    let stderr_is_tty = stderr.is_terminal() || env::var("RYP_STDERR_TTY_OVERRIDE").is_ok();
     let stdin: Reader = Box::new(stdin);
     let stdout: Writer = Box::new(stdout);
     let stderr: Writer = Box::new(stderr);

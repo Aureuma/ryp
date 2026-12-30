@@ -37,7 +37,7 @@ pub fn define_crypt_options(options: &mut Options) {
         .optflag(
             "",
             "fast",
-            "use AES256-GCM, a faster encryption algorithm only supported on newer x86 CPUs; run `ryp -V` to check",
+            "use AES256-GCM, a faster algorithm that needs a CPU with AES instructions; run `ryp -V` to check",
         )
         .optflag(
             "K",

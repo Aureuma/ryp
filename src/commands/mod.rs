@@ -4,7 +4,6 @@ use crate::commands::help::{print_help, print_version};
 use crate::credentials::{ComplexCredential, Credential};
 use crate::io_streams::{InputOutputStream, OutputStream};
 use crate::ui::UI;
-use failure::Fallible;
 
 mod crypt;
 mod gen_keys;
@@ -63,7 +62,7 @@ pub struct GenerateKeyPairOptions {
     pub force: bool,
 }
 
-pub fn run_command(command: Command, ui: &dyn UI) -> Fallible<()> {
+pub fn run_command(command: Command, ui: &dyn UI) -> anyhow::Result<()> {
     match command {
         Command::CryptStreams(streams, opts, direction) => {
             crypt_streams(streams, &opts, &direction, ui)

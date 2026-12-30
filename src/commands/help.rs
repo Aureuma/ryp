@@ -5,7 +5,7 @@ use crate::cli::options::{
 use crate::crypto::LibSodiumCryptoSystem;
 use crate::io_streams::OutputStream;
 use crate::{PKG_NAME, PKG_VERSION};
-use failure::Fallible;
+
 use getopts::Options;
 
 fn opt_usage(define_options: impl Fn(&mut Options)) -> String {
@@ -14,7 +14,7 @@ fn opt_usage(define_options: impl Fn(&mut Options)) -> String {
     opts.usage_with_format(|opts| opts.collect::<Vec<_>>().join("\n"))
 }
 
-pub fn print_help(output: OutputStream, program_name: &str) -> Fallible<()> {
+pub fn print_help(output: OutputStream, program_name: &str) -> anyhow::Result<()> {
     let mut stdout = output.open(false)?;
     writeln!(
         stdout,
@@ -50,7 +50,7 @@ Home page and documentation: <https://github.com/SHi-ON/ryp>",
     Ok(())
 }
 
-pub fn print_version(output: OutputStream) -> Fallible<()> {
+pub fn print_version(output: OutputStream) -> anyhow::Result<()> {
     let mut stdout = output.open(false)?;
     writeln!(stdout, "{} {}", PKG_NAME, PKG_VERSION)?;
     writeln!(stdout, "libsodium {}", LibSodiumCryptoSystem::version())?;

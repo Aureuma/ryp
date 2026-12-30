@@ -1,4 +1,4 @@
-use failure::{ensure, Fallible, ResultExt};
+use anyhow::{Context, ensure};
 use std::fs::{self, Metadata, OpenOptions};
 use std::path::{Path, PathBuf};
 
@@ -17,19 +17,19 @@ pub enum InputStream {
 impl InputStream {
     pub fn path(&self) -> &Path {
         match &self {
-            InputStream::File { path, .. } | InputStream::FileStream { path } => &path,
+            InputStream::File { path, .. } | InputStream::FileStream { path } => path,
             InputStream::Stdin { .. } => "(stdin)".as_ref(),
         }
     }
 
     // Open the file/stream and return corresponding Reader stream, plus file size if available.
     // Note, this consumes the InputStream due to Reader in Stdin variant not being cloneable.
-    pub fn open(self, force: bool) -> Fallible<(Reader, Option<usize>)> {
-        fn open_file(path: &Path) -> Fallible<(Reader, Metadata)> {
+    pub fn open(self, force: bool) -> anyhow::Result<(Reader, Option<usize>)> {
+        fn open_file(path: &Path) -> anyhow::Result<(Reader, Metadata)> {
             let file = OpenOptions::new()
                 .read(true)
-                .open(&path)
-                .with_context(|e| format!("Error opening '{}': {}", path.to_string_lossy(), e))?;
+                .open(path)
+                .with_context(|| format!("Error opening '{}'", path.to_string_lossy()))?;
 
             let metadata = fs::symlink_metadata(path)?;
             ensure!(!metadata.is_dir(), "Can't encrypt/decrypt a directory.");
@@ -44,9 +44,18 @@ impl InputStream {
                 // Check we have a real file, not a symlink or a hardlink.
                 if !force {
                     let file_type = metadata.file_type();
-                    ensure!(!file_type.is_symlink(), "Can't encrypt/decrypt a symlink. Use streaming mode (-s) or force (-f) to override.");
-                    ensure!(util::num_hardlinks(&metadata) == 1, "Can't encrypt/decrypt a file with hard links. Use streaming mode (-s) or force (-f) to override.");
-                    ensure!(file_type.is_file(), "Can't encrypt/decrypt non-regular file. Use streaming mode (-s) or force (-f) to override.");
+                    ensure!(
+                        !file_type.is_symlink(),
+                        "Can't encrypt/decrypt a symlink. Use streaming mode (-s) or force (-f) to override."
+                    );
+                    ensure!(
+                        util::num_hardlinks(&metadata) == 1,
+                        "Can't encrypt/decrypt a file with hard links. Use streaming mode (-s) or force (-f) to override."
+                    );
+                    ensure!(
+                        file_type.is_file(),
+                        "Can't encrypt/decrypt non-regular file. Use streaming mode (-s) or force (-f) to override."
+                    );
                 }
 
                 Ok((stream, Some(metadata.len() as usize)))
@@ -68,14 +77,17 @@ impl InputStream {
     pub fn open_with_cleanup_cb(
         self,
         force: bool,
-    ) -> Fallible<(Reader, Option<usize>, Option<impl FnOnce() -> Fallible<()>>)> {
+    ) -> anyhow::Result<(
+        Reader,
+        Option<usize>,
+        Option<impl FnOnce() -> anyhow::Result<()>>,
+    )> {
         let cleanup_cb_opt = match &self {
             InputStream::File { path, .. } => {
                 let path = path.clone();
                 Some(move || {
-                    let res = fs::remove_file(&path).with_context(|err| {
-                        format!("Error deleting '{}': {}", path.to_string_lossy(), err)
-                    });
+                    let res = fs::remove_file(&path)
+                        .with_context(|| format!("Error deleting '{}'", path.to_string_lossy()));
 
                     // Ignore error if forced.
                     if !force {
@@ -108,7 +120,7 @@ impl std::fmt::Debug for InputStream {
 
 pub enum OutputStream {
     // Real file created by us (assume we can delete it, etc)
-    File { path: PathBuf },
+    File { path: PathBuf, private: bool },
     // Process stdout
     Stdout { open_stdout: WriterFactory },
 }
@@ -116,16 +128,23 @@ pub enum OutputStream {
 impl OutputStream {
     pub fn path(&self) -> &Path {
         match &self {
-            OutputStream::File { path } => &path,
+            OutputStream::File { path, .. } => path,
             OutputStream::Stdout { .. } => "(stdout)".as_ref(),
         }
     }
 
-    pub fn open(self, force: bool) -> Fallible<Writer> {
+    pub fn open(self, force: bool) -> anyhow::Result<Writer> {
         match self {
-            OutputStream::File { path } => {
+            OutputStream::File { path, private } => {
+                #[cfg(not(unix))]
+                let _ = private;
                 let mut open_opts = OpenOptions::new();
                 open_opts.write(true);
+                #[cfg(unix)]
+                if private {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    open_opts.mode(0o600);
+                }
 
                 if !force {
                     // Make sure we don't overwrite existing files
@@ -135,9 +154,16 @@ impl OutputStream {
                     open_opts.create(true);
                 }
 
-                let file = open_opts.open(&path).with_context(|e| {
-                    format!("Error creating '{}': {}", path.to_string_lossy(), e)
-                })?;
+                let file = open_opts
+                    .open(&path)
+                    .with_context(|| format!("Error creating '{}'", path.to_string_lossy()))?;
+
+                #[cfg(unix)]
+                if private {
+                    use std::os::unix::fs::PermissionsExt;
+                    file.set_permissions(fs::Permissions::from_mode(0o600))
+                        .with_context(|| format!("Error creating '{}'", path.to_string_lossy()))?;
+                }
 
                 Ok(Box::new(file))
             }
@@ -148,14 +174,13 @@ impl OutputStream {
     pub fn open_with_cleanup_cb(
         self,
         force: bool,
-    ) -> Fallible<(Writer, Option<impl FnOnce() -> Fallible<()>>)> {
+    ) -> anyhow::Result<(Writer, Option<impl FnOnce() -> anyhow::Result<()>>)> {
         let cleanup_cb_opt = match &self {
-            OutputStream::File { path } => {
+            OutputStream::File { path, .. } => {
                 let path = path.clone();
                 Some(move || {
-                    let res = fs::remove_file(&path).with_context(|err| {
-                        format!("Error deleting '{}': {}", path.to_string_lossy(), err)
-                    });
+                    let res = fs::remove_file(&path)
+                        .with_context(|| format!("Error deleting '{}'", path.to_string_lossy()));
                     // Ignore error if forced.
                     if !force {
                         res?
@@ -173,7 +198,7 @@ impl OutputStream {
 impl std::fmt::Debug for OutputStream {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> Result<(), std::fmt::Error> {
         match &self {
-            OutputStream::File { path } => {
+            OutputStream::File { path, .. } => {
                 write!(f, "OutputStream::File({})", path.to_string_lossy())
             }
             OutputStream::Stdout { .. } => write!(f, "OutputStream::Stdout"),
@@ -184,5 +209,5 @@ impl std::fmt::Debug for OutputStream {
 #[derive(Debug)]
 pub struct InputOutputStream {
     pub input: InputStream,
-    pub output: Fallible<OutputStream>,
+    pub output: anyhow::Result<OutputStream>,
 }

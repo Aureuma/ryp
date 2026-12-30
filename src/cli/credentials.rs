@@ -1,7 +1,7 @@
 use std::convert::TryInto;
 use std::fs;
 
-use failure::{bail, ensure, format_err, Fallible, ResultExt};
+use anyhow::{Context, bail, ensure};
 use getopts::Matches;
 
 use crate::cli::CryptDirection;
@@ -19,26 +19,26 @@ pub(super) fn get_encrypt_credential(
     matches: &Matches,
     force: bool,
     ui: &dyn UI,
-) -> Fallible<ComplexCredential> {
+) -> anyhow::Result<ComplexCredential> {
     let mut tokens = extract_tokens(matches)?;
     if tokens.is_empty() {
         tokens.push(CredentialToken::InteractivePassword);
     }
 
-    Ok(parse_complex_credential(
+    parse_complex_credential(
         &mut tokens.into_iter(),
         CryptDirection::Encrypt,
         ui,
         force,
         0,
-    )?)
+    )
 }
 
 pub(super) fn get_decrypt_credentials(
     matches: &Matches,
     force: bool,
     ui: &dyn UI,
-) -> Fallible<Vec<Credential>> {
+) -> anyhow::Result<Vec<Credential>> {
     let mut tokens = extract_tokens(matches)?;
     if tokens.is_empty() {
         tokens.push(CredentialToken::InteractivePassword);
@@ -87,7 +87,7 @@ enum CredentialToken {
 // getopts crate has a rather limited API for getting information about command line arguments,
 // especially the positions. This function converts getopts Matches struct to a sequence of command
 // line arguments/tokens as they were provided by the user.
-fn extract_tokens(matches: &Matches) -> Fallible<Vec<CredentialToken>> {
+fn extract_tokens(matches: &Matches) -> anyhow::Result<Vec<CredentialToken>> {
     let mut tokens: Vec<(usize, CredentialToken)> = vec![];
 
     // Options without value
@@ -129,28 +129,6 @@ fn extract_tokens(matches: &Matches) -> Fallible<Vec<CredentialToken>> {
         }
     }
 
-    //    // Options with optional string value
-    //    let opt_types_with_opt_value: &[(&str, fn(Option<String>) -> CredentialToken)] =
-    //        &[("password", CredentialToken::InteractivePassword)];
-    //    for (opt, cred) in opt_types_with_opt_value {
-    //        let mut all_positions = matches.opt_positions(opt);
-    //        let mut positions_with_values = matches.opt_strs_pos(opt);
-    //        all_positions.sort();
-    //        positions_with_values.sort();
-    //
-    //        // Match positions with values; Use None if no value provided.
-    //        let mut pos_value_iter = positions_with_values.into_iter().peekable();
-    //        for pos in all_positions {
-    //            let value = match pos_value_iter.peek() {
-    //                Some(&(val_pos, _)) if pos == val_pos => pos_value_iter.next().map(|(_, val)| val),
-    //                _ => None,
-    //            };
-    //
-    //            tokens.push((pos, cred(value)));
-    //        }
-    //        assert_eq!(pos_value_iter.peek(), None);
-    //    }
-
     // Sort by argument position
     tokens.sort_by_key(|(pos, _)| *pos);
 
@@ -161,7 +139,9 @@ fn extract_tokens(matches: &Matches) -> Fallible<Vec<CredentialToken>> {
     let mut deduped_tokens = tokens.clone();
     deduped_tokens.dedup_by_key(|(pos, _)| *pos);
     if deduped_tokens.len() < tokens.len() && deduped_tokens.len() > 1 {
-        bail!("Merged short arguments (e.g. '-a(') are not supported. Pass them separately instead (e.g. '-a -(')");
+        bail!(
+            "Merged short arguments (e.g. '-a(') are not supported. Pass them separately instead (e.g. '-a -(')"
+        );
     }
 
     // Lose the positions and return just the values.
@@ -177,7 +157,7 @@ fn parse_complex_credential(
     ui: &dyn UI,
     skip_checksum: bool,
     level: usize,
-) -> Fallible<ComplexCredential> {
+) -> anyhow::Result<ComplexCredential> {
     let mut sub_creds = vec![];
     let mut num_shares = 0;
     let mut next_key_shares = 1;
@@ -206,7 +186,9 @@ fn parse_complex_credential(
             CredentialToken::PrivateKeyFile(_) => (true, true),
         };
         if crypt_direction == CryptDirection::Decrypt && !decrypt_allowed {
-            bail!("Key combinators are not needed and not allowed on decryption. Just pass a list of credentials you have.");
+            bail!(
+                "Key combinators are not needed and not allowed on decryption. Just pass a list of credentials you have."
+            );
         }
         if next_key_shares != 1 && !key_shares_allowed {
             bail!("--key-shares argument needs to be followed by a key-providing argument");
@@ -230,7 +212,6 @@ fn parse_complex_credential(
             }
             CredentialToken::KeyShares(key_shares) => {
                 ensure!(key_shares > 0, "--key-shares can't be zero");
-                // TODO: Maybe limit key_shares?
                 next_key_shares = key_shares;
                 None
             }
@@ -262,15 +243,13 @@ fn parse_complex_credential(
                 read_file_lines(&filename, &|line| {
                     Ok(Credential::Password(line.to_string()))
                 })
-                .with_context(|e| format!("Error reading password file {}: {}", filename, e))?,
+                .with_context(|| format!("Error reading password file {}", filename))?,
             ),
             CredentialToken::SymmetricKeyFile(filename) => Some(
                 read_file_lines(&filename, &|line| {
                     Ok(Credential::SymmetricKey(*from_hex32(line, true)?))
                 })
-                .with_context(|e| {
-                    format!("Error reading symmetric key file {}: {}", filename, e)
-                })?,
+                .with_context(|| format!("Error reading symmetric key file {}", filename))?,
             ),
             CredentialToken::PublicKeyFile(filename) => {
                 ensure!(
@@ -280,7 +259,7 @@ fn parse_complex_credential(
                 let creds = read_file_lines(&filename, &|line| {
                     Ok(Credential::PublicKey(*from_hex32(line, skip_checksum)?))
                 })
-                .with_context(|e| format!("Error reading public key file {}: {}", filename, e))?;
+                .with_context(|| format!("Error reading public key file {}", filename))?;
                 Some(creds)
             }
             CredentialToken::PublicKeyText(public_key) => {
@@ -289,7 +268,7 @@ fn parse_complex_credential(
                     "Public keys should not be passed in when decrypting"
                 );
                 let public_key = from_hex32(&public_key, skip_checksum)
-                    .with_context(|e| format!("Invalid public key {}: {}", public_key, e))?;
+                    .with_context(|| format!("Invalid public key {}", public_key))?;
 
                 Some(vec![Credential::PublicKey(*public_key)])
             }
@@ -304,7 +283,7 @@ fn parse_complex_credential(
                         skip_checksum,
                     )?))
                 })
-                .with_context(|e| format!("Error reading private key file {}: {}", filename, e))?;
+                .with_context(|| format!("Error reading private key file {}", filename))?;
                 Some(creds)
             }
         };
@@ -321,6 +300,9 @@ fn parse_complex_credential(
         }
     }
 
+    if next_key_shares != 1 {
+        bail!("--key-shares argument needs to be followed by a key-providing argument");
+    }
     if level == 0 && end_group {
         bail!("Unexpected extraneous end-group argument");
     }
@@ -349,7 +331,7 @@ fn parse_complex_credential(
     })
 }
 
-fn try_parse_hex(input: &str, skip_checksum: bool) -> Fallible<Vec<u8>> {
+fn try_parse_hex(input: &str, skip_checksum: bool) -> anyhow::Result<Vec<u8>> {
     Ok(if skip_checksum {
         try_parse_hex_string(input)?
     } else {
@@ -357,15 +339,15 @@ fn try_parse_hex(input: &str, skip_checksum: bool) -> Fallible<Vec<u8>> {
     })
 }
 
-fn from_hex32(line: &str, skip_checksum: bool) -> Fallible<Box<[u8; 32]>> {
+fn from_hex32(line: &str, skip_checksum: bool) -> anyhow::Result<Box<[u8; 32]>> {
     let bytes = try_parse_hex(line, skip_checksum)?;
 
     Ok(Box::new(bytes.as_slice().try_into().map_err(|_| {
-        format_err!("Invalid key length (we expect 32 bytes, or 64 hex characters)")
+        anyhow::anyhow!("Invalid key length (we expect 32 bytes, or 64 hex characters)")
     })?))
 }
 
-fn from_hex64_private_key(line: &str, skip_checksum: bool) -> Fallible<Box<[u8; 64]>> {
+fn from_hex64_private_key(line: &str, skip_checksum: bool) -> anyhow::Result<Box<[u8; 64]>> {
     let line = line.replace(char::is_whitespace, "");
     ensure!(
         line.len() == PRIVATE_KEY_LEN * 2,
@@ -389,14 +371,14 @@ fn from_hex64_private_key(line: &str, skip_checksum: bool) -> Fallible<Box<[u8; 
 
 fn read_file_lines(
     filename: &str,
-    line_to_cred_fn: &dyn Fn(&str) -> Fallible<Credential>,
-) -> Fallible<Vec<Credential>> {
+    line_to_cred_fn: &dyn Fn(&str) -> anyhow::Result<Credential>,
+) -> anyhow::Result<Vec<Credential>> {
     let credentials = fs::read_to_string(filename)?
         .lines()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(line_to_cred_fn)
-        .collect::<Fallible<Vec<Credential>>>()?;
+        .collect::<anyhow::Result<Vec<Credential>>>()?;
 
     ensure!(!credentials.is_empty(), "File does not contain any keys.");
     Ok(credentials)
@@ -406,7 +388,7 @@ fn read_password_interactively(
     crypt_direction: CryptDirection,
     ui: &dyn UI,
     password_name: Option<String>,
-) -> Fallible<Credential> {
+) -> anyhow::Result<Credential> {
     ensure!(
         ui.can_read(),
         "Can't read password from a non-TTY stdin. \
@@ -459,7 +441,7 @@ mod tests {
     }
 
     #[test]
-    fn test_empty_args() -> Fallible<()> {
+    fn test_empty_args() -> anyhow::Result<()> {
         let options = define_opts();
         let matches = options.parse(&[] as &[&str])?;
 
@@ -488,7 +470,7 @@ mod tests {
     }
 
     #[test]
-    fn test_complex_encryption_happy_path() -> Fallible<()> {
+    fn test_complex_encryption_happy_path() -> anyhow::Result<()> {
         let options = define_opts();
         let mut args = vec![];
         let mut args_end = vec![];
@@ -557,7 +539,11 @@ mod tests {
         let public_key2 = b"9503ae1E81E0e20Fce2c3F28d5939837";
         let mut public_key_file = tempfile::NamedTempFile::new()?;
         let public_key_file_path = public_key_file.path().to_str().unwrap().to_string();
-        write!(public_key_file, "{}", util::to_hex_string(public_key1))?;
+        write!(
+            public_key_file,
+            "{}",
+            util::to_hex_string_checksummed(public_key1)
+        )?;
         public_key_file.flush()?;
         let public_key2_str = util::to_hex_string_checksummed(public_key2);
         args.extend_from_slice(&[
@@ -589,20 +575,219 @@ mod tests {
         Ok(())
     }
 
-    // More Tests:
-    //  * Encryption parsing failure modes
-    //    Empty files; invalid formats.
-    //  * Decryption parsing failure modes
+    fn temp_file(contents: &str) -> anyhow::Result<(tempfile::NamedTempFile, String)> {
+        let mut file = tempfile::NamedTempFile::new()?;
+        write!(file, "{}", contents)?;
+        file.flush()?;
+        let path = file.path().to_str().unwrap().to_string();
+        Ok((file, path))
+    }
 
-    //    #[test]
-    //    fn test_read_password() -> Fallible<()> {
-    //        // 1. retries, 2. empty password, 3. non-tty input, etc.
-    //        unimplemented!();
-    //    }
+    fn err_text(err: &anyhow::Error) -> String {
+        format!("{err:#}")
+    }
 
-    //    #[test]
-    //    fn test_checksumming() -> Fallible<()> {
-    //        // 1. invalid checksum, 2. --skip-checksum-check
-    //        unimplemented!();
-    //    }
+    #[test]
+    fn encryption_parsing_failures() -> anyhow::Result<()> {
+        let options = define_opts();
+        let ui = TestUI::new();
+        let (_pwd_file, pwd_path) = temp_file("pw\n")?;
+
+        let (_empty_file, empty_path) = temp_file("")?;
+        let matches = options.parse(["--password-file", &empty_path])?;
+        let err = get_encrypt_credential(&matches, false, &ui).unwrap_err();
+        assert!(
+            err_text(&err).contains("File does not contain any keys"),
+            "{err:#}"
+        );
+
+        let (_bad_hex_file, bad_hex_path) = temp_file("zzzz\n")?;
+        let matches = options.parse(["--symmetric-key", &bad_hex_path])?;
+        let err = get_encrypt_credential(&matches, false, &ui).unwrap_err();
+        assert!(err_text(&err).contains("Invalid character"), "{err:#}");
+
+        let short_hex = util::to_hex_string([0u8; 16]);
+        let (_short_file, short_path) = temp_file(&format!("{}\n", short_hex))?;
+        let matches = options.parse(["--symmetric-key", &short_path])?;
+        let err = get_encrypt_credential(&matches, false, &ui).unwrap_err();
+        assert!(err_text(&err).contains("Invalid key length"), "{err:#}");
+
+        let matches = options.parse(["-t", "0", "--password-file", &pwd_path])?;
+        let err = get_encrypt_credential(&matches, false, &ui).unwrap_err();
+        assert!(
+            err_text(&err).contains("Key threshold can't be zero"),
+            "{err:#}"
+        );
+
+        let matches = options.parse(["-t", "5", "--password-file", &pwd_path])?;
+        let err = get_encrypt_credential(&matches, false, &ui).unwrap_err();
+        assert!(
+            err_text(&err).contains("can't be larger than the number of keys"),
+            "{err:#}"
+        );
+
+        let matches = options.parse(["-(", "--password-file", &pwd_path])?;
+        let err = get_encrypt_credential(&matches, false, &ui).unwrap_err();
+        assert!(err_text(&err).contains("not closed"), "{err:#}");
+
+        let matches = options.parse(["--password-file", &pwd_path, "-)"])?;
+        let err = get_encrypt_credential(&matches, false, &ui).unwrap_err();
+        assert!(err_text(&err).contains("extraneous end-group"), "{err:#}");
+
+        let matches = options.parse(["-(", "-)"])?;
+        let err = get_encrypt_credential(&matches, false, &ui).unwrap_err();
+        assert!(err_text(&err).contains("cannot be empty"), "{err:#}");
+
+        for args in [
+            vec!["--password-file", &pwd_path, "--key-shares", "2"],
+            vec!["--key-shares", "2", "-t", "1", "--password-file", &pwd_path],
+        ] {
+            let matches = options.parse(args)?;
+            let err = get_encrypt_credential(&matches, false, &ui).unwrap_err();
+            assert!(
+                err_text(&err).contains("--key-shares argument needs to be followed"),
+                "{err:#}"
+            );
+        }
+
+        let matches = options.parse(["--private-key", "whatever"])?;
+        let err = get_encrypt_credential(&matches, false, &ui).unwrap_err();
+        assert!(
+            err_text(&err).contains("Private keys should not be passed in when encrypting"),
+            "{err:#}"
+        );
+
+        Ok(())
+    }
+
+    #[test]
+    fn decryption_parsing_failures() -> anyhow::Result<()> {
+        let options = define_opts();
+        let ui = TestUI::new();
+        let (_pwd_file, pwd_path) = temp_file("pw\n")?;
+
+        let matches = options.parse(["--public-key", "whatever"])?;
+        let err = get_decrypt_credentials(&matches, false, &ui).unwrap_err();
+        assert!(
+            err_text(&err).contains("Public keys should not be passed in when decrypting"),
+            "{err:#}"
+        );
+
+        for args in [
+            vec!["-t", "1", "--password-file", &pwd_path],
+            vec!["-a", "--password-file", &pwd_path],
+            vec!["--key-shares", "2", "--password-file", &pwd_path],
+            vec!["-(", "--password-file", &pwd_path, "-)"],
+        ] {
+            let matches = options.parse(args)?;
+            let err = get_decrypt_credentials(&matches, false, &ui).unwrap_err();
+            assert!(
+                err_text(&err).contains("Key combinators are not needed"),
+                "{err:#}"
+            );
+        }
+
+        Ok(())
+    }
+
+    struct NonTtyUI;
+
+    impl UI for NonTtyUI {
+        fn set_verbosity(&mut self, _verbosity: i32) {}
+        fn set_progress_enabled(&mut self, _enabled: bool) {}
+        fn program_name(&self) -> &str {
+            "ryp"
+        }
+        fn will_print(&self, _verbosity: i32) -> bool {
+            true
+        }
+        fn print(&self, _verbosity: i32, _message: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn print_error(&self, _err: &anyhow::Error) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn println_interactive(&self, _message: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn println_progress(
+            &self,
+            _verbosity: i32,
+            _message: &str,
+            _finish: bool,
+        ) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn can_read(&self) -> bool {
+            false
+        }
+        fn read_prompt(&self, _prompt: &str) -> anyhow::Result<String> {
+            unreachable!()
+        }
+        fn set_stdin_echo(&self, _enable: bool) {}
+    }
+
+    #[test]
+    fn read_password_retries() -> anyhow::Result<()> {
+        let ui = TestUI::new()
+            .expect_prompt("Enter password", Ok("abc"))
+            .expect_prompt("Confirm password", Ok("xyz"))
+            .expect_prompt("Enter password", Ok("abc"))
+            .expect_prompt("Confirm password", Ok("abc"));
+        let cred = read_password_interactively(CryptDirection::Encrypt, &ui, None)?;
+        assert_eq!(cred, Credential::Password("abc".into()));
+        ui.expect_all_prompts_asked();
+
+        let ui = TestUI::new()
+            .expect_prompt("Enter password", Ok(""))
+            .expect_prompt("Enter password", Ok("abc"))
+            .expect_prompt("Confirm password", Ok("abc"));
+        let cred = read_password_interactively(CryptDirection::Encrypt, &ui, None)?;
+        assert_eq!(cred, Credential::Password("abc".into()));
+        ui.expect_all_prompts_asked();
+
+        let err =
+            read_password_interactively(CryptDirection::Encrypt, &NonTtyUI, None).unwrap_err();
+        assert!(
+            err_text(&err).contains("Can't read password from a non-TTY stdin"),
+            "{err:#}"
+        );
+
+        Ok(())
+    }
+
+    #[test]
+    fn checksumming() -> anyhow::Result<()> {
+        let options = define_opts();
+        let ui = TestUI::new();
+        let public_key: [u8; 32] = std::array::from_fn(|i| i as u8);
+        let bad_checksum_text = util::to_hex_string(public_key);
+        assert_ne!(
+            bad_checksum_text,
+            util::to_hex_string_checksummed(public_key)
+        );
+
+        let matches = options.parse(["--public-key-text", &bad_checksum_text])?;
+        let err = get_encrypt_credential(&matches, false, &ui).unwrap_err();
+        assert!(
+            err_text(&err).contains("Invalid public key checksum"),
+            "{err:#}"
+        );
+
+        let cred = get_encrypt_credential(&matches, true, &ui)?;
+        assert_eq!(cred.sub_creds, vec![(1, Credential::PublicKey(public_key))]);
+
+        let (_key_file, key_path) = temp_file(&format!("{}\n", bad_checksum_text))?;
+        let matches = options.parse(["--public-key", &key_path])?;
+        let err = get_encrypt_credential(&matches, false, &ui).unwrap_err();
+        assert!(
+            err_text(&err).contains("Invalid public key checksum"),
+            "{err:#}"
+        );
+
+        let cred = get_encrypt_credential(&matches, true, &ui)?;
+        assert_eq!(cred.sub_creds, vec![(1, Credential::PublicKey(public_key))]);
+
+        Ok(())
+    }
 }

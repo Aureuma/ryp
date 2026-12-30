@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use failure::{bail, ensure, Fallible};
+use anyhow::{bail, ensure};
 use getopts::Matches;
 
 use crate::cli::{CryptDirection, DEFAULT_FILE_SUFFIX, LEGACY_FILE_SUFFIX};
@@ -14,7 +14,11 @@ pub(super) fn get_input_output_streams(
     force: bool,
     open_stdin: ReaderFactory,
     open_stdout: WriterFactory,
-) -> Fallible<Vec<InputOutputStream>> {
+) -> anyhow::Result<Vec<InputOutputStream>> {
+    if let Some(suffix) = matches.opt_str("S") {
+        let suffix = suffix.strip_prefix('.').unwrap_or(&suffix);
+        ensure!(!suffix.is_empty(), "suffix can't be empty");
+    }
     let stream_mode = matches.opt_present("s") || matches.free.is_empty() || matches.free == ["-"];
 
     if stream_mode {
@@ -36,7 +40,9 @@ pub(super) fn get_input_output_streams(
     } else {
         // Regular "file" mode.
         if matches.free.iter().any(|s| s.trim() == "-") {
-            bail!("Stdin/stdout designator '-' can only be specified once and no other files can be processed at the same time.");
+            bail!(
+                "Stdin/stdout designator '-' can only be specified once and no other files can be processed at the same time."
+            );
         }
 
         let extensions = get_encrypted_file_extensions(matches);
@@ -52,16 +58,13 @@ pub(super) fn get_input_output_streams(
                 };
                 InputOutputStream {
                     input: InputStream::File { path: input_path },
-                    output: output_path.map(|path| OutputStream::File { path }),
+                    output: output_path.map(|path| OutputStream::File {
+                        path,
+                        private: false,
+                    }),
                 }
             })
             .collect();
-
-        // Bail right away if all files have failed.
-        //        if io_streams.iter().all(|io_stream| io_stream.output.is_err()) {
-        //            let io_stream = io_streams.into_iter().next().unwrap();
-        //            return Err(io_stream.output.unwrap_err());
-        //        }
 
         Ok(io_streams)
     }
@@ -75,7 +78,11 @@ fn get_encrypted_file_extensions(matches: &Matches) -> Vec<OsString> {
     }
 }
 
-fn add_extension(input_path: &Path, extensions: &[OsString], force: bool) -> Fallible<PathBuf> {
+fn add_extension(
+    input_path: &Path,
+    extensions: &[OsString],
+    force: bool,
+) -> anyhow::Result<PathBuf> {
     let mut new_ext = input_path.extension().unwrap_or_default().to_os_string();
     ensure!(
         force || !extensions.contains(&new_ext),
@@ -89,10 +96,12 @@ fn add_extension(input_path: &Path, extensions: &[OsString], force: bool) -> Fal
     Ok(input_path.with_extension(new_ext))
 }
 
-fn remove_extension(input_path: &Path, extensions: &[OsString]) -> Fallible<PathBuf> {
+fn remove_extension(input_path: &Path, extensions: &[OsString]) -> anyhow::Result<PathBuf> {
     // --force can't override this check because it's not clear how to adjust the file name.
     ensure!(
-        input_path.extension().is_some_and(|ext| extensions.iter().any(|e| e == ext)),
+        input_path
+            .extension()
+            .is_some_and(|ext| extensions.iter().any(|e| e == ext)),
         "{}: File doesn't have an encrypted extension, skipping. Did you mean to encrypt (-e) this file? Use streaming mode (-s) to override.",
         input_path.to_string_lossy()
     );

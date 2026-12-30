@@ -1,4 +1,4 @@
-use failure::{Fallible, ResultExt};
+use anyhow::Context;
 use std::io::Write;
 
 use crate::commands::{GenerateKeyPairOptions, KeyPairOutputStreams};
@@ -7,7 +7,7 @@ use crate::errors::CompositeError;
 use crate::ui::UI;
 use crate::{crypto, util};
 
-pub fn generate_key_pair_files(opts: GenerateKeyPairOptions, ui: &dyn UI) -> Fallible<()> {
+pub fn generate_key_pair_files(opts: GenerateKeyPairOptions, ui: &dyn UI) -> anyhow::Result<()> {
     let cryptosys = crypto::instantiate_crypto_system(Default::default())?;
     let total_num = opts.streams.len();
     let force = opts.force;
@@ -49,14 +49,14 @@ pub fn generate_key_pair_files(opts: GenerateKeyPairOptions, ui: &dyn UI) -> Fal
         ui.println(0, &format!("Keypair {}/{}:", file_idx + 1, total_num))?;
         ui.println(0, &format!("    Public key: {}", public_key.trim()))?;
 
-        let res = (|| -> Fallible<()> {
+        let res = (|| -> anyhow::Result<()> {
             // Write the public key, if required
             if let Some(public_key_stream) = public_key_stream {
                 ui.println(0, &format!("    Public key file: {}", public_key_path))?;
                 public_key_stream
                     .open(force)?
                     .write_all(public_key.as_bytes())
-                    .with_context(|e| format!("Error writing to '{}': {}", public_key_path, e))?;
+                    .with_context(|| format!("Error writing to '{}'", public_key_path))?;
             }
 
             // Write the private key
@@ -64,7 +64,7 @@ pub fn generate_key_pair_files(opts: GenerateKeyPairOptions, ui: &dyn UI) -> Fal
             private_key_stream
                 .open(force)?
                 .write_all(private_key.as_bytes())
-                .with_context(|e| format!("Error writing to '{}': {}", private_key_path, e))?;
+                .with_context(|| format!("Error writing to '{}'", private_key_path))?;
             Ok(())
         })();
 

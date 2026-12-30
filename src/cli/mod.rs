@@ -1,4 +1,4 @@
-use failure::{bail, ensure, Fallible};
+use anyhow::{bail, ensure};
 use getopts::Matches;
 
 use crate::cli::credentials::{get_decrypt_credentials, get_encrypt_credential};
@@ -69,12 +69,12 @@ pub fn parse_command_line(
     stdout_is_tty: bool,
     stderr_is_tty: bool,
     ui: &mut dyn UI,
-) -> Fallible<Command> {
+) -> anyhow::Result<Command> {
     let options = options::define_all_options();
     let matches = options.parse(cmdline_args)?;
     let verbosity = matches.opt_count("v") as i32 - matches.opt_count("q") as i32;
     ensure!(
-        -2 <= verbosity && verbosity <= 2,
+        (-2..=2).contains(&verbosity),
         "Too many -v or -q arguments; up to 2 allowed"
     );
     ui.set_verbosity(verbosity);
@@ -165,7 +165,7 @@ fn check_and_adjust_ui_verbosity(
     stdin_is_tty: bool,
     stdout_is_tty: bool,
     stderr_is_tty: bool,
-) -> Fallible<()> {
+) -> anyhow::Result<()> {
     let mut stdin_is_data = false;
     let mut stdout_is_data = false;
     let mut stdin_is_binary = false;

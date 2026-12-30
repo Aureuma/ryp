@@ -30,7 +30,7 @@ impl ProgressPrinter<'_> {
         ProgressPrinter {
             ui,
             start_time: now,
-            stamps: VecDeque::from_iter(vec![(now, 0usize)].into_iter()),
+            stamps: VecDeque::from_iter([(now, 0usize)]),
             last_printed_period: -1,
             filesize: None,
             printed_progress_at_least_once: false,
@@ -102,15 +102,7 @@ impl ProgressPrinter<'_> {
             end_period_progress
         };
 
-        // Calculate the ETA
-        let mut eta = None;
-        if let Some(speed) = speed {
-            if let Some(filesize) = self.filesize {
-                let remaining = filesize - written_bytes;
-                let eta_secs = (remaining + speed - 1) / speed; // round up
-                eta = Some(Duration::from_secs(eta_secs as u64));
-            }
-        }
+        let eta = Self::calc_eta(self.filesize, written_bytes, speed);
 
         // Write the progress line
         let s = Self::format_progress_line(written_bytes, self.filesize, speed, eta);
@@ -118,6 +110,18 @@ impl ProgressPrinter<'_> {
             .println_progress(PROGRESS_VERBOSITY, &s, is_final)
             .ok();
         self.printed_progress_at_least_once = true;
+    }
+
+    fn calc_eta(
+        filesize: Option<usize>,
+        written_bytes: usize,
+        speed: Option<usize>,
+    ) -> Option<Duration> {
+        let speed = speed.filter(|s| *s > 0)?;
+        let filesize = filesize?;
+        let remaining = filesize - written_bytes;
+        let eta_secs = remaining.div_ceil(speed);
+        Some(Duration::from_secs(eta_secs as u64))
     }
 
     fn format_progress_line(
@@ -151,6 +155,39 @@ impl Drop for ProgressPrinter<'_> {
     fn drop(&mut self) {
         if self.printed_progress_at_least_once {
             self.print_progress_line(true);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::test_helpers::TestUI;
+
+    #[test]
+    fn calc_eta_zero_speed() {
+        assert_eq!(ProgressPrinter::calc_eta(Some(100), 0, Some(0)), None);
+        assert_eq!(ProgressPrinter::calc_eta(Some(100), 0, None), None);
+        assert_eq!(ProgressPrinter::calc_eta(None, 0, Some(10)), None);
+        assert_eq!(
+            ProgressPrinter::calc_eta(Some(100), 0, Some(10)),
+            Some(Duration::from_secs(10))
+        );
+        assert_eq!(
+            ProgressPrinter::calc_eta(Some(100), 95, Some(10)),
+            Some(Duration::from_secs(1))
+        );
+    }
+
+    #[test]
+    fn zero_speed_progress_line_does_not_panic() {
+        let ui = TestUI::new();
+        let mut printer = ProgressPrinter::new(&ui);
+        printer.set_filesize(Some(100));
+        let now = Instant::now();
+        if let Some(past) = now.checked_sub(Duration::from_secs(5)) {
+            printer.stamps = VecDeque::from_iter([(past, 0usize), (now, 0usize)]);
+            printer.print_progress_line(false);
         }
     }
 }

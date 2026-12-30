@@ -1,9 +1,9 @@
-use failure::{bail, ensure, format_err, Error, Fallible};
+use anyhow::{bail, ensure};
 use std::cell::{RefCell, RefMut};
 use std::io::Read;
 use std::rc::Rc;
 
-use crate::terminal::{set_stdin_echo, TERMINAL_CLEAR_LINE};
+use crate::terminal::{TERMINAL_CLEAR_LINE, set_stdin_echo};
 use crate::util::to_hex_string;
 use crate::{Reader, ReaderFactory, Writer};
 
@@ -21,18 +21,18 @@ pub trait UI {
 
     // Write/Print interface
     fn will_print(&self, verbosity: i32) -> bool;
-    fn print(&self, verbosity: i32, message: &str) -> Fallible<()>;
-    fn print_error(&self, err: &Error) -> Fallible<()>;
-    fn println_interactive(&self, message: &str) -> Fallible<()>;
-    fn println_progress(&self, verbosity: i32, message: &str, finish: bool) -> Fallible<()>;
+    fn print(&self, verbosity: i32, message: &str) -> anyhow::Result<()>;
+    fn print_error(&self, err: &anyhow::Error) -> anyhow::Result<()>;
+    fn println_interactive(&self, message: &str) -> anyhow::Result<()>;
+    fn println_progress(&self, verbosity: i32, message: &str, finish: bool) -> anyhow::Result<()>;
 
-    fn println(&self, verbosity: i32, message: &str) -> Fallible<()> {
+    fn println(&self, verbosity: i32, message: &str) -> anyhow::Result<()> {
         self.print(verbosity, &format!("{}\n", message))
     }
 
     // Read interface
     fn can_read(&self) -> bool;
-    fn read_prompt(&self, prompt: &str) -> Fallible<String>;
+    fn read_prompt(&self, prompt: &str) -> anyhow::Result<String>;
     fn set_stdin_echo(&self, enable: bool);
 
     fn read_prompt_bool(
@@ -40,7 +40,7 @@ pub trait UI {
         verbosity: i32,
         prompt: &str,
         default: bool,
-    ) -> Fallible<Option<bool>> {
+    ) -> anyhow::Result<Option<bool>> {
         if !self.can_read() || !self.will_print(verbosity) {
             return Ok(None);
         }
@@ -59,7 +59,7 @@ pub trait UI {
         }
     }
 
-    fn read_password(&self, prompt: &str) -> Fallible<String> {
+    fn read_password(&self, prompt: &str) -> anyhow::Result<String> {
         ensure!(self.can_read(), "Can't read from a non-TTY input");
         self.set_stdin_echo(false);
         let res = self.read_prompt(prompt);
@@ -127,28 +127,28 @@ impl UI for BasicUI {
         verbosity <= self.verbosity
     }
 
-    fn print(&self, verbosity: i32, message: &str) -> Fallible<()> {
+    fn print(&self, verbosity: i32, message: &str) -> anyhow::Result<()> {
         if self.will_print(verbosity) {
             self.output.borrow_mut().write_all(message.as_bytes())?;
         }
         Ok(())
     }
 
-    fn print_error(&self, err: &Error) -> Fallible<()> {
+    fn print_error(&self, err: &anyhow::Error) -> anyhow::Result<()> {
         if self.will_print(ERROR_VERBOSITY) {
-            writeln!(self.output.borrow_mut(), "{}: {}", self.program_name, err)?;
+            writeln!(self.output.borrow_mut(), "{}: {:#}", self.program_name, err)?;
         }
         Ok(())
     }
 
-    fn println_interactive(&self, message: &str) -> Fallible<()> {
+    fn println_interactive(&self, message: &str) -> anyhow::Result<()> {
         if self.will_print(INTERACTIVE_VERBOSITY) {
             writeln!(self.output.borrow_mut(), "{}", message)?;
         }
         Ok(())
     }
 
-    fn println_progress(&self, verbosity: i32, message: &str, finish: bool) -> Fallible<()> {
+    fn println_progress(&self, verbosity: i32, message: &str, finish: bool) -> anyhow::Result<()> {
         if self.progress_enabled {
             let last_char = if finish { "\n" } else { "\r" };
             let message = format!("{}{}{}", TERMINAL_CLEAR_LINE, message, last_char);
@@ -166,17 +166,27 @@ impl UI for BasicUI {
             && self.will_print(INTERACTIVE_VERBOSITY)
     }
 
-    fn read_prompt(&self, prompt: &str) -> Fallible<String> {
+    fn read_prompt(&self, prompt: &str) -> anyhow::Result<String> {
         ensure!(self.can_read(), "Can't read from a non-TTY input");
         let mut output = self.output.borrow_mut();
         let mut input = RefMut::map(self.input.borrow_mut(), |i| i.as_mut().unwrap());
         write!(output, "{}", prompt)?;
 
         // Read from stdin byte-by-byte and convert them to utf8 characters, stopping at '\n'.
+        // Byte-by-byte reads avoid consuming input beyond the newline, which may belong to
+        // later prompts or to the encrypted data stream that replaces stdin.
         let mut char_bytes = vec![];
         let mut res = String::new();
-        for byte in input.by_ref().bytes() {
-            char_bytes.push(byte?);
+        let mut byte = [0u8; 1];
+        loop {
+            match input.read_exact(&mut byte) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                    return Err(anyhow::anyhow!("Error reading from stdin: EOF"));
+                }
+                Err(e) => return Err(e.into()),
+            }
+            char_bytes.push(byte[0]);
             match std::str::from_utf8(&char_bytes) {
                 Ok(valid_char) => {
                     match valid_char {
@@ -199,7 +209,6 @@ impl UI for BasicUI {
                 },
             }
         }
-        Err(format_err!("Error reading from stdin: EOF"))
     }
 
     fn set_stdin_echo(&self, enable: bool) {
@@ -222,7 +231,7 @@ pub mod test_helpers {
 
     #[derive(Default)]
     pub struct TestUI {
-        pub prompt_replies: RefCell<VecDeque<(Option<String>, Result<String, Error>)>>,
+        pub prompt_replies: RefCell<VecDeque<(Option<String>, anyhow::Result<String>)>>,
         pub printed_lines: RefCell<VecDeque<(PrintType, String, bool)>>,
     }
 
@@ -236,7 +245,7 @@ pub mod test_helpers {
         pub fn expect_prompt(
             self,
             matcher: impl AsRef<str>,
-            reply: Result<impl AsRef<str>, Error>,
+            reply: anyhow::Result<impl AsRef<str>>,
         ) -> Self {
             self.prompt_replies.borrow_mut().push_back((
                 Some(matcher.as_ref().to_string()),
@@ -249,7 +258,11 @@ pub mod test_helpers {
             assert_eq!(self.prompt_replies.borrow_mut().len(), 0);
         }
 
-        fn append_printed_lines(&self, typ: PrintType, message: impl AsRef<str>) -> Fallible<()> {
+        fn append_printed_lines(
+            &self,
+            typ: PrintType,
+            message: impl AsRef<str>,
+        ) -> anyhow::Result<()> {
             let message = message.as_ref();
             let lines = message.lines().collect::<Vec<_>>();
             let lines_len = lines.len();
@@ -261,13 +274,13 @@ pub mod test_helpers {
             let mut printed_lines = self.printed_lines.borrow_mut();
 
             // Append to last line if it has the same type
-            if let Some((last_typ, last_line, last_line_finished)) = printed_lines.back_mut() {
-                if *last_typ == typ && !*last_line_finished {
-                    if let Some((_, line, finished)) = line_tuples.next() {
-                        last_line.push_str(&line);
-                        *last_line_finished = finished;
-                    }
-                }
+            if let Some((last_typ, last_line, last_line_finished)) = printed_lines.back_mut()
+                && *last_typ == typ
+                && !*last_line_finished
+                && let Some((_, line, finished)) = line_tuples.next()
+            {
+                last_line.push_str(&line);
+                *last_line_finished = finished;
             }
 
             printed_lines.extend(line_tuples);
@@ -288,19 +301,24 @@ pub mod test_helpers {
             true
         }
 
-        fn print(&self, verbosity: i32, message: &str) -> Fallible<()> {
+        fn print(&self, verbosity: i32, message: &str) -> anyhow::Result<()> {
             self.append_printed_lines(PrintType::Log { verbosity }, message)
         }
 
-        fn print_error(&self, err: &Error) -> Result<(), Error> {
-            self.append_printed_lines(PrintType::Error, &format!("{}", err))
+        fn print_error(&self, err: &anyhow::Error) -> anyhow::Result<()> {
+            self.append_printed_lines(PrintType::Error, format!("{:#}", err))
         }
 
-        fn println_interactive(&self, message: &str) -> Result<(), Error> {
+        fn println_interactive(&self, message: &str) -> anyhow::Result<()> {
             self.append_printed_lines(PrintType::Interactive, message)
         }
 
-        fn println_progress(&self, verbosity: i32, message: &str, finish: bool) -> Fallible<()> {
+        fn println_progress(
+            &self,
+            verbosity: i32,
+            message: &str,
+            finish: bool,
+        ) -> anyhow::Result<()> {
             self.append_printed_lines(PrintType::Progress { verbosity, finish }, message)
         }
 
@@ -309,7 +327,7 @@ pub mod test_helpers {
             true
         }
 
-        fn read_prompt(&self, prompt: &str) -> Result<String, Error> {
+        fn read_prompt(&self, prompt: &str) -> anyhow::Result<String> {
             let (matcher, reply) = self
                 .prompt_replies
                 .borrow_mut()

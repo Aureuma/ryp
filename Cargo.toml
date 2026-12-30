@@ -1,6 +1,6 @@
 [package]
 name = "ryp"
-version = "0.8.3"
+version = "0.8.4"
 authors = ["Alexander Shtuchkin <ashtuchkin@gmail.com>", "TerraBillion"]
 edition = "2024"
 rust-version = "1.101.0"

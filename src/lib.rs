@@ -1,5 +1,5 @@
 #![warn(clippy::all)]
-#![allow(dead_code, clippy::type_complexity)]
+#![allow(clippy::type_complexity)]
 #![deny(bare_trait_objects)]
 
 pub mod cli;
@@ -19,13 +19,11 @@ pub mod terminal;
 pub mod ui;
 pub mod util;
 
-use failure::Fallible;
-
 // Owned io::Read/Write trait objects and their factories
 pub type Reader = Box<dyn std::io::Read + Send>;
 pub type Writer = Box<dyn std::io::Write + Send>;
-pub type ReaderFactory = Box<dyn FnOnce() -> Fallible<Reader>>;
-pub type WriterFactory = Box<dyn FnOnce() -> Fallible<Writer>>;
+pub type ReaderFactory = Box<dyn FnOnce() -> anyhow::Result<Reader>>;
+pub type WriterFactory = Box<dyn FnOnce() -> anyhow::Result<Writer>>;
 
 // See https://stackoverflow.com/a/27841363 for the full list.
 pub const PKG_NAME: &str = env!("CARGO_PKG_NAME");
