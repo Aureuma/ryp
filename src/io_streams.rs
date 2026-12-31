@@ -4,7 +4,7 @@ use std::fs::{self, Metadata, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::platform::{self, Kind, Stamp};
+use crate::platform::{self, FileId, Kind, Stamp};
 use crate::tree::name::printable;
 use crate::util;
 use crate::{Reader, ReaderFactory, Writer, WriterFactory};
@@ -138,24 +138,49 @@ impl Original {
         Ok(Some(now) == self.content && (self.named.kind == Kind::Link || self.named == now))
     }
 
-    /// Deletes the original once `output` is safely on the disk. If something else has the name now, or
-    /// if the content is not the one that was read, it stays.
-    pub fn delete(self, output: &Path) -> anyhow::Result<()> {
+    /// Deletes the original once its output is safely on the disk. If something else has either name now,
+    /// or if the content is not the one that was read or written, it stays. `deleted` has the originals
+    /// that are gone already.
+    pub fn delete(self, output: &Saved, deleted: &mut Vec<FileId>) -> anyhow::Result<()> {
         let context = || format!("'{}' was not deleted", show(&self.path));
-        let saved = fs::File::open(output)
+        let is_ours = fs::File::open(&output.path)
             .map(File::from_std)
-            .and_then(|file| platform::sync_drive(&file))
-            .with_context(|| format!("Error reading '{}'", show(output)));
-        saved.with_context(context)?;
-        let unchanged = stamp_path(&self.path).with_context(context)? == self.named;
+            .and_then(|file| {
+                let now = platform::stamp_file(&file)?;
+                platform::sync_drive(&file)?;
+                let known = |stamp: &Stamp| (stamp.id, stamp.len, stamp.modified);
+                Ok(known(&now) == known(&output.stamp))
+            })
+            .with_context(|| format!("Error reading '{}'", show(&output.path)))
+            .with_context(context)?;
+        ensure!(
+            is_ours,
+            "'{}' was not deleted, because another program changed '{}'",
+            show(&self.path),
+            show(&output.path)
+        );
+        let mut now = stamp_path(&self.path).with_context(context)?;
+        if deleted.contains(&now.id) {
+            // It was another name of this file, and its deletion counts as a change.
+            now.changed = self.named.changed;
+        }
+        let unchanged = now == self.named;
         ensure!(
             unchanged,
             "'{}' was not deleted, because it has changed since it was read",
             show(&self.path)
         );
         fs::remove_file(&self.path)
-            .with_context(|| format!("Error deleting '{}'", show(&self.path)))
+            .with_context(|| format!("Error deleting '{}'", show(&self.path)))?;
+        deleted.push(self.named.id);
+        Ok(())
     }
+}
+
+/// A published output, to recognize it later.
+pub struct Saved {
+    pub path: PathBuf,
+    pub stamp: Stamp,
 }
 
 fn stamp_path(path: &Path) -> io::Result<Stamp> {

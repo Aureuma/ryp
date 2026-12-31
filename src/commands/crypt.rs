@@ -10,7 +10,7 @@ use crate::commands::{
 use crate::errors::CompositeError;
 use crate::header_crypto::{DecryptedHeader, decrypt_header, encrypt_header};
 use crate::header_io::{read_header, write_header};
-use crate::io_streams::{InputStream, Original};
+use crate::io_streams::{InputStream, Original, Saved};
 use crate::output::{Publish, StagedFile, StagedTree, Target};
 use crate::platform;
 use crate::progress::{self, ProgressPrinter};
@@ -34,7 +34,7 @@ const RESTORE_WORKERS: usize = if cfg!(target_os = "macos") { 4 } else { 0 };
 struct Removable {
     original: Original,
     /// What replaces it.
-    output: PathBuf,
+    output: Saved,
 }
 
 pub fn crypt_streams(
@@ -127,11 +127,12 @@ fn remove_inputs(
         }
     };
     if should_remove {
+        let mut deleted = vec![];
         for removable in removables {
             if cancel::requested() {
                 bail!("Interrupted. The remaining original files are kept");
             }
-            if let Err(err) = removable.original.delete(&removable.output) {
+            if let Err(err) = removable.original.delete(&removable.output, &mut deleted) {
                 ui.print_error(&err).ok();
                 errors.push(err);
             }
@@ -209,14 +210,6 @@ fn input_can_block(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|metadata| !metadata.is_file() && !metadata.is_dir())
 }
 
-/// The file that a job makes, if any.
-fn saved_as(destination: &Destination) -> Option<PathBuf> {
-    match destination {
-        Destination::Encrypted { path } | Destination::Decrypted { path, .. } => Some(path.clone()),
-        Destination::Stdout(_) | Destination::Nothing => None,
-    }
-}
-
 /// Where converted bytes go: a stream, or a file that appears only when it is complete.
 enum Output {
     Stream(Writer),
@@ -245,12 +238,20 @@ impl Output {
     }
 
     /// Publishes a file if the pipeline has returned without an error, and deletes it otherwise.
-    fn settle(self, converted: anyhow::Result<Writer>, ui: &dyn UI) -> anyhow::Result<()> {
+    fn settle(
+        self,
+        converted: anyhow::Result<Writer>,
+        ui: &dyn UI,
+    ) -> anyhow::Result<Option<Saved>> {
         // Closes the handle of the pipeline, which Windows requires.
         let converted = converted.map(drop);
         match (self, converted) {
-            (Output::Stream(_), converted) => converted,
-            (Output::File(file, how), Ok(())) => file.publish(how),
+            (Output::Stream(_), converted) => converted.map(|()| None),
+            (Output::File(file, how), Ok(())) => {
+                let path = file.path().to_owned();
+                let stamp = file.publish(how)?;
+                Ok(Some(Saved { path, stamp }))
+            }
             (Output::File(file, _), Err(error)) => {
                 file.discard().or_else(|left| ui.print_error(&left)).ok();
                 Err(error)
@@ -366,7 +367,6 @@ impl Runner<'_> {
         stop_listening_if_input_can_block(&path);
         let (input, size, original) = input.open_original(self.opts.force)?;
         printer.set_filesize(size);
-        let saved_as = saved_as(&destination);
         let mut output = match destination {
             Destination::Stdout(output) => Output::Stream(output.open(self.opts.force)?),
             Destination::Encrypted { path: archive } => {
@@ -381,15 +381,15 @@ impl Runner<'_> {
         let converted = convert_stream(codec, input, writer, chunk_size, &mut |bytes| {
             printer.print_progress(bytes)
         });
-        output.settle(converted, self.ui)?;
-        self.removable(original, saved_as)
+        let saved = output.settle(converted, self.ui)?;
+        self.removable(original, saved)
     }
 
     /// The input that may be deleted after a successful job.
     fn removable(
         &self,
         original: Option<Original>,
-        output: Option<PathBuf>,
+        output: Option<Saved>,
     ) -> anyhow::Result<Option<Removable>> {
         let (Some(mut original), Some(output)) = (original, output) else {
             return Ok(None);
@@ -404,7 +404,7 @@ impl Runner<'_> {
         let message = format!(
             "'{}' changed while it was read, so '{}' can contain a mixture. The original is kept. Run ryp again when no program writes to it",
             show(original.path()),
-            show(&output)
+            show(&output.path)
         );
         ensure!(
             !matches!(
@@ -474,7 +474,6 @@ impl Runner<'_> {
         stop_listening_if_input_can_block(&path);
         // Nothing is created before the header is authenticated and tells what to create.
         let mut original = None;
-        let saved_as = saved_as(&destination);
         let opened = input
             .open_original(self.opts.force)
             .and_then(|(mut input, size, opened)| {
@@ -495,8 +494,8 @@ impl Runner<'_> {
             PayloadKind::RawBytes => {
                 self.print_header(&mut printer, &path, Some(&destination));
                 printer.print_progress(header_bytes);
-                self.decrypt_file(printer, &path, input, header, destination)?;
-                self.removable(original, saved_as)
+                let saved = self.decrypt_file(printer, &path, input, header, destination)?;
+                self.removable(original, saved)
             }
             PayloadKind::DirectoryV1 => {
                 ensure!(
@@ -516,7 +515,7 @@ impl Runner<'_> {
         input: Reader,
         header: DecryptedHeader,
         destination: Destination,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Option<Saved>> {
         let mut output = match destination {
             Destination::Stdout(output) => Output::Stream(output.open(self.opts.force)?),
             Destination::Decrypted { path: plain, .. } => {
@@ -531,7 +530,7 @@ impl Runner<'_> {
                     &mut |bytes| printer.print_progress(bytes),
                 )?;
                 printer.finish(&progress::verified_file_summary(path, count.0));
-                return Ok(());
+                return Ok(None);
             }
             Destination::Encrypted { .. } => unreachable!("not a destination of a decryption"),
         };

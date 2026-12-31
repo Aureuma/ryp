@@ -8,11 +8,12 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, anyhow, bail, ensure};
 use cap_std::fs::{Dir, File};
 
-use crate::platform::{self, FileId, Kind};
+use crate::platform::{self, FileId, FinalRights, Kind, Stamp};
 use crate::tree::name::printable;
 use crate::util::to_hex_string;
 
 /// Where an output goes: a name in an open parent directory.
+#[derive(Debug)]
 pub struct Target {
     pub parent: Dir,
     pub name: OsString,
@@ -111,6 +112,10 @@ impl StagedFile {
         })
     }
 
+    pub fn path(&self) -> &Path {
+        &self.target.path
+    }
+
     /// A handle for the writer thread.
     pub fn file(&self) -> anyhow::Result<File> {
         self.file
@@ -118,13 +123,23 @@ impl StagedFile {
             .with_context(|| format!("Error opening '{}'", self.target.shown()))
     }
 
-    /// Syncs, gives the file its normal access rights, and renames it.
-    pub fn publish(self, how: Publish) -> anyhow::Result<()> {
+    /// Syncs, gives the file its normal access rights, and renames it. Returns what it looks like then.
+    pub fn publish(self, how: Publish) -> anyhow::Result<Stamp> {
         self.sync()?;
-        match how {
+        let (target, id) = match how {
             Publish::NoReplace => self.publish_new(),
             Publish::ReplaceFile => self.publish_over(),
-        }
+        }?;
+        // Windows can set the times when the file is closed, which has happened now.
+        platform::stamp_child(&target.parent, &target.name)
+            .and_then(|stamp| {
+                if stamp.id == id {
+                    Ok(stamp)
+                } else {
+                    Err(replaced())
+                }
+            })
+            .with_context(|| format!("Error creating '{}'", target.shown()))
     }
 
     fn sync(&self) -> anyhow::Result<()> {
@@ -132,7 +147,7 @@ impl StagedFile {
             .with_context(|| format!("Error writing '{}'", self.target.shown()))
     }
 
-    fn set_default_rights(&self) -> anyhow::Result<()> {
+    fn set_default_rights(&self) -> anyhow::Result<FinalRights> {
         platform::set_default_rights(&self.file, &self.dir, &random_name()?)
             .with_context(|| format!("Error setting the rights of '{}'", self.target.shown()))
     }
@@ -149,32 +164,38 @@ impl StagedFile {
             .with_context(|| format!("Error creating '{}'", self.target.shown()))
     }
 
-    fn published(mut self) -> anyhow::Result<()> {
+    fn published(mut self, rights: &FinalRights) -> anyhow::Result<(Target, FileId)> {
         self.owned = false;
         self.check_ours(&self.target.parent, &self.target.name)?;
-        self.target.sync()
+        let id = rights
+            .apply(&self.file)
+            .and_then(|()| platform::stamp_file(&self.file))
+            .with_context(|| format!("Error setting the rights of '{}'", self.target.shown()))?
+            .id;
+        self.target.sync()?;
+        Ok((self.target.try_clone()?, id))
     }
 
-    fn publish_new(self) -> anyhow::Result<()> {
-        self.set_default_rights()?;
+    fn publish_new(self) -> anyhow::Result<(Target, FileId)> {
+        let rights = self.set_default_rights()?;
         self.check_ours(&self.dir, &self.name)?;
         let target = &self.target;
         match platform::rename_noreplace(&self.dir, &self.name, &target.parent, &target.name) {
-            Ok(()) => self.published(),
-            Err(error) if error.kind() == io::ErrorKind::Unsupported => self.publish_link(),
+            Ok(()) => self.published(&rights),
+            Err(error) if error.kind() == io::ErrorKind::Unsupported => self.publish_link(&rights),
             Err(error) => Err(target.creation_error(error)),
         }
     }
 
     /// For filesystems that cannot rename without the risk of replacing a file, such as NFS. A second
     /// name is also created exclusively.
-    fn publish_link(self) -> anyhow::Result<()> {
+    fn publish_link(self, rights: &FinalRights) -> anyhow::Result<(Target, FileId)> {
         let target = &self.target;
         match self.dir.hard_link(&self.name, &target.parent, &target.name) {
             Ok(()) => {
                 platform::remove_file(&self.dir, &self.name)
                     .with_context(|| format!("Error creating '{}'", target.shown()))?;
-                self.published()
+                self.published(rights)
             }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 Err(target.creation_error(error))
@@ -184,17 +205,16 @@ impl StagedFile {
     }
 
     /// For filesystems without links too, such as exFAT. It needs the space twice. The final name can be seen before the content is complete, but it is still created exclusively.
-    fn publish_copy(self) -> anyhow::Result<()> {
+    fn publish_copy(self) -> anyhow::Result<(Target, FileId)> {
         let target = self.target.try_clone()?;
         let name = target.name.clone();
-        let mut copy = StagedFile::create_as(target, name)?;
+        let copy = StagedFile::create_as(target, name)?;
         self.copy_to(&copy)?;
-        copy.set_default_rights()?;
-        copy.owned = false;
-        copy.target.sync()
+        let rights = copy.set_default_rights()?;
+        copy.published(&rights)
     }
 
-    fn publish_over(mut self) -> anyhow::Result<()> {
+    fn publish_over(mut self) -> anyhow::Result<(Target, FileId)> {
         match platform::stamp_child(&self.target.parent, &self.target.name) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return self.publish_new(),
             Ok(stamp) if stamp.kind == Kind::Link => {
@@ -221,7 +241,7 @@ impl StagedFile {
         Ok(place(&self.dir)? == place(&target.parent)?)
     }
 
-    fn replace(self) -> anyhow::Result<()> {
+    fn replace(self) -> anyhow::Result<(Target, FileId)> {
         let target = &self.target;
         let context = || format!("Error replacing '{}'", target.shown());
         let old =
@@ -232,12 +252,12 @@ impl StagedFile {
             "'{}' is not a regular file and cannot be replaced",
             target.shown()
         );
-        platform::copy_rights(&old, &self.file).with_context(context)?;
+        let rights = platform::copy_rights(&old, &self.file).with_context(context)?;
         drop(old);
         self.check_ours(&self.dir, &self.name)?;
         platform::rename_replace(&self.dir, &self.name, &target.parent, &target.name)
             .with_context(context)?;
-        self.published()
+        self.published(&rights)
     }
 
     /// Copies the content and syncs the copy.

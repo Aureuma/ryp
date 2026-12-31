@@ -316,9 +316,18 @@ pub fn create_private_dir(parent: &Dir, name: &OsStr) -> io::Result<Dir> {
     .map(Dir::from_std_file)
 }
 
-/// Windows checks the right to delete against the directory too, which gives it.
-pub fn make_private(_file: &File) -> io::Result<()> {
-    Ok(())
+pub fn make_private(file: &File) -> io::Result<()> {
+    set_private_acl(file, PROTECTED_DACL_SECURITY_INFORMATION)
+}
+
+/// Windows sets all rights before the rename.
+#[must_use]
+pub struct FinalRights;
+
+impl FinalRights {
+    pub fn apply(&self, _file: &File) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Windows denies the access if the name belongs to something of another kind.
@@ -395,7 +404,12 @@ fn user_sid() -> io::Result<String> {
 
 /// Lets the file inherit the rights of its directory again. The right of its owner stays, so that the
 /// file is usable even if there is nothing to inherit.
-pub fn set_default_rights(file: &File, _parent: &Dir, _probe: &OsStr) -> io::Result<()> {
+pub fn set_default_rights(file: &File, _parent: &Dir, _probe: &OsStr) -> io::Result<FinalRights> {
+    set_private_acl(file, UNPROTECTED_DACL_SECURITY_INFORMATION)?;
+    Ok(FinalRights)
+}
+
+fn set_private_acl(file: &File, protection: u32) -> io::Result<()> {
     let descriptor = private_descriptor(false)?;
     let (mut present, mut defaulted) = (0, 0);
     let mut acl = null_mut();
@@ -408,10 +422,10 @@ pub fn set_default_rights(file: &File, _parent: &Dir, _probe: &OsStr) -> io::Res
             &mut defaulted,
         )
     })?;
-    set_acl(file, acl, UNPROTECTED_DACL_SECURITY_INFORMATION)
+    set_acl(file, acl, protection)
 }
 
-pub fn copy_rights(from: &File, to: &File) -> io::Result<()> {
+pub fn copy_rights(from: &File, to: &File) -> io::Result<FinalRights> {
     let mut acl = null_mut();
     let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
     // SAFETY: the handle is open and may read its rights, and unwanted results are null.
@@ -444,7 +458,7 @@ pub fn copy_rights(from: &File, to: &File) -> io::Result<()> {
             });
     // SAFETY: the descriptor belongs to us, and `acl`, which points into it, is not used any more.
     unsafe { LocalFree(descriptor) };
-    result
+    result.map(|()| FinalRights)
 }
 
 fn set_acl(file: &File, acl: *const ACL, protection: u32) -> io::Result<()> {
@@ -840,10 +854,13 @@ mod tests {
             String::from_utf8_lossy(&output.stdout).contains("(I)")
         };
         assert!(!inherited());
-        set_default_rights(&file, &dir, OsStr::new("probe")).unwrap();
+        set_default_rights(&file, &dir, OsStr::new("probe"))
+            .unwrap()
+            .apply(&file)
+            .unwrap();
         assert!(inherited());
         let copy = create_private_file(&dir, OsStr::new("copy")).unwrap();
-        copy_rights(&copy, &file).unwrap();
+        copy_rights(&copy, &file).unwrap().apply(&file).unwrap();
         assert!(!inherited());
     }
 

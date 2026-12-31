@@ -19,6 +19,9 @@ mod windows;
 #[cfg(windows)]
 use windows as system;
 
+/// Rights that a file gets after it has its final name.
+pub use system::FinalRights;
+
 /// Identity of a file or directory on this machine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FileId {
@@ -98,9 +101,13 @@ fn unsettled(stamp: &Stamp, now: SystemTime) -> Duration {
     };
     let (seconds, nanos) = stamp.modified.max(stamp.changed);
     let latest = UNIX_EPOCH + Duration::new(seconds.max(0) as u64, nanos);
-    // A time in the future says nothing.
-    now.duration_since(latest)
-        .map_or(Duration::ZERO, |age| step.saturating_sub(age))
+    match now.duration_since(latest) {
+        Ok(age) => step.saturating_sub(age),
+        // Windows rounds the times of FAT up, so changes give the same time until then.
+        Err(ahead) if ahead.duration() <= step => ahead.duration() + step,
+        // A time far in the future says nothing.
+        Err(_) => Duration::ZERO,
+    }
 }
 
 pub fn stamp_dir(dir: &Dir) -> io::Result<Stamp> {
@@ -149,13 +156,14 @@ pub fn make_private(file: &File) -> io::Result<()> {
 }
 
 /// Gives a private file the rights that a new file in `parent` gets. `probe` is an unused name there.
-pub fn set_default_rights(file: &File, parent: &Dir, probe: &OsStr) -> io::Result<()> {
+/// The result is for the time after the last rename.
+pub fn set_default_rights(file: &File, parent: &Dir, probe: &OsStr) -> io::Result<FinalRights> {
     system::set_default_rights(file, parent, component(probe)?)
 }
 
 /// Gives `to` the rights and the extended attributes of `from`. Never gives access to anyone who has
-/// none to `from`.
-pub fn copy_rights(from: &File, to: &File) -> io::Result<()> {
+/// none to `from`. The result is for the time after the last rename.
+pub fn copy_rights(from: &File, to: &File) -> io::Result<FinalRights> {
     system::copy_rights(from, to)
 }
 
@@ -412,7 +420,8 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let dir = open(temp.path());
         let file = create_private_file(&dir, name("private")).unwrap();
-        set_default_rights(&file, &dir, name("probe")).unwrap();
+        let rights = set_default_rights(&file, &dir, name("probe")).unwrap();
+        rights.apply(&file).unwrap();
         assert_eq!(sorted_names(&dir), ["private"]);
         #[cfg(unix)]
         {
@@ -441,6 +450,7 @@ mod tests {
         assert_eq!(wait((99, 0), (0, 0)), Duration::from_millis(1200));
         assert_eq!(wait((99, 10_000_000), (98, 0)), Duration::from_millis(1210));
         assert_eq!(wait((97, 0), (97, 0)), Duration::ZERO);
+        assert_eq!(wait((101, 0), (0, 0)), Duration::from_millis(3200));
         assert_eq!(wait((200, 0), (200, 0)), Duration::ZERO);
         let fine = wait((99, 995_000_100), (99, 995_000_100));
         let expected = Duration::from_nanos(if cfg!(target_os = "macos") {

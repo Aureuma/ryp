@@ -222,11 +222,20 @@ mod acl {
         }
     }
 
-    /// `None` if there is no list, also if the filesystem does not have them.
-    pub fn get(fd: BorrowedFd) -> Option<Acl> {
+    /// `None` if there is no list, also if the filesystem does not have them. Fails if the list itself
+    /// forbids to read it.
+    pub fn get(fd: BorrowedFd) -> io::Result<Option<Acl>> {
         // SAFETY: the descriptor is open.
         let acl = unsafe { acl_get_fd_np(fd.as_raw_fd(), ACL_TYPE_EXTENDED) };
-        (!acl.is_null()).then_some(Acl(acl))
+        if !acl.is_null() {
+            return Ok(Some(Acl(acl)));
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() == io::ErrorKind::NotFound || super::is_unsupported(&error) {
+            Ok(None)
+        } else {
+            Err(error)
+        }
     }
 
     pub fn set(fd: BorrowedFd, acl: &Acl) -> io::Result<()> {
@@ -235,7 +244,7 @@ mod acl {
     }
 
     pub fn clear(fd: BorrowedFd) -> io::Result<()> {
-        if get(fd).is_none() {
+        if matches!(get(fd), Ok(None)) {
             return Ok(());
         }
         // SAFETY: the call has no conditions.
@@ -247,10 +256,29 @@ mod acl {
     }
 }
 
-/// Copies the access list and, if asked, the extended attributes. `fcopyfile` could also copy the list,
-/// but it leaves out inherited entries.
+/// What a file gets only under its final name: on macOS an access list, because it can forbid to rename or
+/// delete the file.
+#[must_use]
+pub struct FinalRights {
+    #[cfg(target_os = "macos")]
+    list: Option<acl::Acl>,
+}
+
+impl FinalRights {
+    pub fn apply(&self, file: &File) -> io::Result<()> {
+        #[cfg(target_os = "macos")]
+        if let Some(list) = &self.list {
+            return acl::set(file.as_fd(), list);
+        }
+        let _ = file;
+        Ok(())
+    }
+}
+
+/// Copies the extended attributes if asked, and returns the access list. `fcopyfile` could also copy the
+/// list, but it leaves out inherited entries.
 #[cfg(target_os = "macos")]
-fn copy_attributes(from: &File, to: &File, all: bool) -> io::Result<()> {
+fn copy_attributes(from: &File, to: &File, all: bool) -> io::Result<FinalRights> {
     use std::ffi::{c_int, c_void};
 
     unsafe extern "C" {
@@ -273,15 +301,13 @@ fn copy_attributes(from: &File, to: &File, all: bool) -> io::Result<()> {
             _ => {}
         }
     }
-    match acl::get(from.as_fd()) {
-        Some(list) => acl::set(to.as_fd(), &list),
-        None => Ok(()),
-    }
+    let list = acl::get(from.as_fd())?;
+    Ok(FinalRights { list })
 }
 
 /// Copies the access list and, if asked, the attributes of the user.
 #[cfg(target_os = "linux")]
-fn copy_attributes(from: &File, to: &File, all: bool) -> io::Result<()> {
+fn copy_attributes(from: &File, to: &File, all: bool) -> io::Result<FinalRights> {
     /// The most that Linux allows for a list of names and for a value.
     const MAX: usize = 64 * 1024;
 
@@ -291,7 +317,7 @@ fn copy_attributes(from: &File, to: &File, all: bool) -> io::Result<()> {
     let Ok(len) = usize::try_from(len) else {
         let error = io::Error::last_os_error();
         return if is_unsupported(&error) {
-            Ok(())
+            Ok(FinalRights {})
         } else {
             Err(error)
         };
@@ -325,19 +351,37 @@ fn copy_attributes(from: &File, to: &File, all: bool) -> io::Result<()> {
             ))?;
         }
     }
-    Ok(())
+    Ok(FinalRights {})
 }
 
 /// The process cannot read its umask without changing it for all threads, so an empty file shows the
 /// result. This also takes default access lists and filesystems without rights into account.
-pub fn set_default_rights(file: &File, parent: &Dir, probe: &OsStr) -> io::Result<()> {
-    let created = parent.open_with(probe, OpenOptions::new().write(true).create_new(true))?;
-    let copied = copy_attributes(&created, file, false).and_then(|()| created.metadata());
+pub fn set_default_rights(file: &File, parent: &Dir, probe: &OsStr) -> io::Result<FinalRights> {
+    // An inherited list can forbid to inspect the file, but not through a handle that reads.
+    let mut options = OpenOptions::new();
+    let created = parent.open_with(probe, options.read(true).write(true).create_new(true))?;
+    let rights = copy_attributes(&created, file, false);
+    let mode = created.metadata().map(|metadata| metadata.mode() & 0o777);
+    // An inherited list can forbid to delete the file.
+    make_private(&created)?;
     parent.remove_file(probe)?;
-    set_mode(file, copied?.mode() & 0o777)
+    let mode = mode?;
+    match rights {
+        // The list hides itself. Without it, only the user may have access.
+        #[cfg(target_os = "macos")]
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            set_mode(file, mode & 0o700)?;
+            Ok(FinalRights { list: None })
+        }
+        rights => {
+            let rights = rights?;
+            set_mode(file, mode)?;
+            Ok(rights)
+        }
+    }
 }
 
-pub fn copy_rights(from: &File, to: &File) -> io::Result<()> {
+pub fn copy_rights(from: &File, to: &File) -> io::Result<FinalRights> {
     let (old, new) = (from.metadata()?, to.metadata()?);
     let mut mode = old.mode() & 0o777;
     if old.gid() != new.gid() && fchown(to, None, Some(old.gid())).is_err() {
@@ -349,8 +393,9 @@ pub fn copy_rights(from: &File, to: &File) -> io::Result<()> {
         let _ = fchown(to, Some(old.uid()), None);
     }
     // Before the mode: with an access list, the rights of the group in the mode limit the list.
-    copy_attributes(from, to, true)?;
-    set_mode(to, mode)
+    let rights = copy_attributes(from, to, true)?;
+    set_mode(to, mode)?;
+    Ok(rights)
 }
 
 fn set_mode(file: &File, mode: u32) -> io::Result<()> {
@@ -433,8 +478,10 @@ pub fn sync_drive(file: &File) -> io::Result<()> {
     // SAFETY: the descriptor is open.
     match check(unsafe { libc::fcntl(file.as_raw_fd(), libc::F_FULLFSYNC) }) {
         // Not every network filesystem has it.
-        Err(_) => sync_file(file),
-        Ok(()) => Ok(()),
+        Err(error) if is_unsupported(&error) || error.raw_os_error() == Some(libc::ENOTTY) => {
+            sync_file(file)
+        }
+        result => result,
     }
 }
 
@@ -656,7 +703,7 @@ mod tests {
             )
             .unwrap();
             let old = open_replaced_file(&dir, name("old")).unwrap();
-            copy_rights(&old, &new).unwrap();
+            copy_rights(&old, &new).unwrap().apply(&new).unwrap();
             assert_eq!(mode(temp.path().join("new")), wanted);
         }
     }

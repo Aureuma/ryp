@@ -1319,6 +1319,36 @@ mod unix {
         }
     }
 
+    #[test]
+    fn a_source_stays_if_its_output_changes_after_its_job() {
+        for as_other_file in [false, true] {
+            let place = Place::new();
+            place.write("first", "first");
+            place.write("big", vec![b'b'; BIG]);
+            let running = place.start_halfway(&mut place.ryp(&["-D", "first", "big"]));
+            let output = place.work.join("first.ryp");
+            if as_other_file {
+                change(&output, &fs::read(&output).unwrap(), true);
+            } else {
+                fs::write(&output, "junk").unwrap();
+            }
+            resume(&running);
+            let case = format!("other file: {as_other_file}");
+            let message = "'first' was not deleted, because another program changed 'first.ryp'";
+            assert_refused(&running.finish(), message, &case);
+            assert_eq!(place.names(), ["big.ryp", "first", "first.ryp"], "{case}");
+        }
+    }
+
+    #[test]
+    fn all_names_of_a_file_can_be_discarded() {
+        let place = Place::new();
+        place.write("a", "content");
+        fs::hard_link(place.work.join("a"), place.work.join("b")).unwrap();
+        place.succeed(&["-f", "-D", "a", "b"]);
+        assert_eq!(place.names(), ["a.ryp", "b.ryp"]);
+    }
+
     type Edit = fn(&Path);
     const EDITS: [(&str, Edit); 3] = [
         ("longer", |path| {
@@ -2017,8 +2047,47 @@ mod unix {
             }
         }
 
-        /// The new file gets the access list of the old one before it takes its place. Then the list
-        /// also forbids to delete the new file.
+        /// These lists also apply to every file that ryp creates in the folder.
+        #[test]
+        fn a_folder_can_forbid_to_delete_or_inspect_new_files() {
+            for denied in [
+                "delete",
+                "readsecurity",
+                "delete,readsecurity,writesecurity",
+            ] {
+                let place = Place::new();
+                place.write("Tree/file", "content");
+                place.write("data", "content");
+                let entry =
+                    format!("everyone deny {denied},file_inherit,directory_inherit,only_inherit");
+                run("/bin/chmod", &["+a", &entry], &place.work);
+                let results = [
+                    &["-K", "data"][..],
+                    &["Tree"],
+                    &["-d", "-K", "-o", "plain", "data.ryp"],
+                    &["-d", "-o", "Restored", "Tree.ryp"],
+                    &["--verify", "data.ryp", "Tree.ryp"],
+                ]
+                .map(|args| start(&mut place.ryp(args)).finish());
+                let names = place.names();
+                let list = acl(&place.work.join("data.ryp"));
+                run("/bin/chmod", &["-R", "-N"], &place.work);
+                for output in &results {
+                    assert_success(output);
+                }
+                let expected = ["Restored", "Tree", "Tree.ryp", "data", "data.ryp", "plain"];
+                assert_eq!(names, expected, "{denied}");
+                if denied == "delete" {
+                    assert_eq!(list.len(), 1, "{list:?}");
+                }
+                assert_eq!(
+                    mode(&place.work.join("data.ryp")) & 0o077 != 0,
+                    denied == "delete"
+                );
+            }
+        }
+
+        /// The list of the old file forbids to replace it.
         #[test]
         fn a_file_that_nobody_may_delete_leaves_no_stage() {
             let place = Place::new();
