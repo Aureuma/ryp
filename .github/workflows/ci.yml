@@ -3,6 +3,8 @@ name: ci
 on:
   push:
     branches: [main]
+    # Commits of the benchmark workflow change only this file. They must never start a workflow.
+    paths-ignore: [benchmarks/HISTORY.md]
   pull_request:
   workflow_call:
   workflow_dispatch:

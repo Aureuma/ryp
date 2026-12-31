@@ -5,6 +5,8 @@ name: benchmark
 on:
   push:
     branches: [main]
+    # The commits of this workflow change only this file, so it can never start itself.
+    paths-ignore: [benchmarks/HISTORY.md]
   schedule:
     - cron: '23 4 * * 1'
   workflow_dispatch:
