@@ -275,21 +275,34 @@ mod acl {
 }
 
 /// What a file gets only under its final name: on macOS an access list, because it can forbid to rename or
-/// delete the file.
+/// delete the file. The mode then waits too, because the list can deny what the mode allows.
 #[must_use]
 pub struct FinalRights {
     #[cfg(target_os = "macos")]
     list: Option<acl::Acl>,
+    #[cfg(target_os = "macos")]
+    mode: u32,
 }
 
 impl FinalRights {
     pub fn apply(&self, file: &File) -> io::Result<()> {
         #[cfg(target_os = "macos")]
         if let Some(list) = &self.list {
-            return acl::set(file.as_fd(), list);
+            acl::set(file.as_fd(), list)?;
+            return set_mode(file, self.mode);
         }
         let _ = file;
         Ok(())
+    }
+
+    /// Sets the mode now, or later with the list.
+    fn with_mode(self, file: &File, mode: u32) -> io::Result<FinalRights> {
+        #[cfg(target_os = "macos")]
+        if self.list.is_some() {
+            return Ok(FinalRights { mode, ..self });
+        }
+        set_mode(file, mode)?;
+        Ok(self)
     }
 }
 
@@ -320,7 +333,7 @@ fn copy_attributes(from: &File, to: &File, all: bool) -> io::Result<FinalRights>
         }
     }
     let list = acl::get(from.as_fd())?;
-    Ok(FinalRights { list })
+    Ok(FinalRights { list, mode: 0o600 })
 }
 
 /// Copies the access list and, if asked, the attributes of the user.
@@ -380,22 +393,18 @@ pub fn set_default_rights(file: &File, parent: &Dir, probe: &OsStr) -> io::Resul
     let created = parent.open_with(probe, options.read(true).write(true).create_new(true))?;
     let rights = copy_attributes(&created, file, false);
     let mode = created.metadata().map(|metadata| metadata.mode() & 0o777);
-    // An inherited list can forbid to delete the file.
-    make_private(&created)?;
+    // An inherited list can forbid to delete the file. Filesystems without rights refuse this.
+    let _ = make_private(&created);
     parent.remove_file(probe)?;
     let mode = mode?;
     match rights {
         // The list hides itself. Without it, only the user may have access.
         #[cfg(target_os = "macos")]
         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-            set_mode(file, mode & 0o700)?;
-            Ok(FinalRights { list: None })
+            let mode = mode & 0o700;
+            FinalRights { list: None, mode }.with_mode(file, mode)
         }
-        rights => {
-            let rights = rights?;
-            set_mode(file, mode)?;
-            Ok(rights)
-        }
+        rights => rights?.with_mode(file, mode),
     }
 }
 
@@ -411,9 +420,7 @@ pub fn copy_rights(from: &File, to: &File) -> io::Result<FinalRights> {
         let _ = fchown(to, Some(old.uid()), None);
     }
     // Before the mode: with an access list, the rights of the group in the mode limit the list.
-    let rights = copy_attributes(from, to, true)?;
-    set_mode(to, mode)?;
-    Ok(rights)
+    copy_attributes(from, to, true)?.with_mode(to, mode)
 }
 
 fn set_mode(file: &File, mode: u32) -> io::Result<()> {
@@ -767,5 +774,33 @@ mod tests {
         assert!(!has_extra_streams(&file));
         fs::write(temp.path().join("file/..namedfork/rsrc"), "fork").unwrap();
         assert!(has_extra_streams(&file));
+    }
+
+    /// Until its access list is there, a file must not be open to others.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_mode_waits_for_the_access_list() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = Dir::open_ambient_dir(temp.path(), ambient_authority()).unwrap();
+        let old = temp.path().join("old");
+        fs::write(&old, "").unwrap();
+        fs::set_permissions(&old, fs::Permissions::from_mode(0o644)).unwrap();
+        let mode = |file: &File| file.metadata().unwrap().mode() & 0o777;
+        for listed in [false, true] {
+            if listed {
+                let mut chmod = std::process::Command::new("/bin/chmod");
+                let status = chmod.args(["+a", "everyone deny execute"]).arg(&old);
+                assert!(status.status().unwrap().success());
+            }
+            let old = dir.open("old").unwrap();
+            let new = create_private_file(&dir, OsStr::new("new")).unwrap();
+            let rights = copy_rights(&old, &new).unwrap();
+            assert_eq!(mode(&new), if listed { 0o600 } else { 0o644 });
+            assert!(acl::get(new.as_fd()).unwrap().is_none());
+            rights.apply(&new).unwrap();
+            assert_eq!(mode(&new), 0o644);
+            assert_eq!(acl::get(new.as_fd()).unwrap().is_some(), listed);
+            dir.remove_file("new").unwrap();
+        }
     }
 }

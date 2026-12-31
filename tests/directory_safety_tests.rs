@@ -1938,7 +1938,10 @@ mod unix {
                 let left = left();
                 let in_time = !left.is_empty();
                 for entry in left {
-                    fs::remove_file(entry.path()).unwrap();
+                    // A deletion that had started before the pause still ends.
+                    if let Err(error) = fs::remove_file(entry.path()) {
+                        assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+                    }
                 }
                 if in_time && with_directory {
                     fs::remove_dir(&directory).unwrap();
