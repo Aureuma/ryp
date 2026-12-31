@@ -67,16 +67,24 @@ pub fn stop_listening() {
     }
 }
 
+/// Windows keeps a list of handlers, so another call would add the same one again.
+#[cfg(windows)]
+static LISTENING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 #[cfg(windows)]
 pub fn listen() {
-    // Safety: the handler only touches an atomic.
-    unsafe { windows_sys::Win32::System::Console::SetConsoleCtrlHandler(Some(note), 1) };
+    if !LISTENING.swap(true, Ordering::Relaxed) {
+        // Safety: the handler only touches an atomic.
+        unsafe { windows_sys::Win32::System::Console::SetConsoleCtrlHandler(Some(note), 1) };
+    }
 }
 
 #[cfg(windows)]
 pub fn stop_listening() {
-    // Safety: as in `listen`. It is only an error if nothing listened.
-    unsafe { windows_sys::Win32::System::Console::SetConsoleCtrlHandler(Some(note), 0) };
+    if LISTENING.swap(false, Ordering::Relaxed) {
+        // Safety: as in `listen`.
+        unsafe { windows_sys::Win32::System::Console::SetConsoleCtrlHandler(Some(note), 0) };
+    }
 }
 
 #[cfg(windows)]

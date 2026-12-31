@@ -630,6 +630,21 @@ mod tests {
     }
 
     #[test]
+    fn a_link_is_published_without_rename() {
+        let temp = tempfile::tempdir().unwrap();
+        let publish = |content| {
+            let stage = staged(temp.path(), "new", content);
+            let rights = stage.set_default_rights().unwrap();
+            stage.publish_link(&rights)
+        };
+        publish("abc").unwrap();
+        let error = publish("x").unwrap_err();
+        assert!(error.to_string().contains("already exists"), "{error:#}");
+        assert_eq!(names(temp.path()), ["new"]);
+        assert_eq!(fs::read(temp.path().join("new")).unwrap(), b"abc");
+    }
+
+    #[test]
     fn a_stage_that_another_program_replaced_is_not_deleted() {
         let temp = tempfile::tempdir().unwrap();
         let stage = staged(temp.path(), "new", "abc");

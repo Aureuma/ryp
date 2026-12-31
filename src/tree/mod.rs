@@ -90,3 +90,23 @@ impl TreeSink for Discard {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A smaller limit would refuse archives that exist, and a larger one would make archives that older
+    /// versions refuse.
+    #[test]
+    fn the_limits_belong_to_the_format() {
+        let Limits {
+            name_bytes,
+            depth,
+            path_bytes,
+            entries,
+            pending_bytes,
+        } = LIMITS;
+        assert_eq!((name_bytes, depth, path_bytes), (1024, 256, 32_768));
+        assert_eq!((entries, pending_bytes), (10_000_000, 134_217_728));
+    }
+}

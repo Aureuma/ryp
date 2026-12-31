@@ -57,7 +57,14 @@ pub fn open_parent(path: &Path) -> io::Result<Dir> {
         Some(parent) => parent,
         None => return Err(io::ErrorKind::InvalidInput.into()),
     };
-    Dir::open_ambient_dir(parent, ambient_authority())
+    match Dir::open_ambient_dir(parent, ambient_authority()) {
+        // Files can still be used in a directory that does not let the user list them.
+        #[cfg(unix)]
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            system::open_dir_to_search(parent)
+        }
+        result => result,
+    }
 }
 
 pub fn stamp_file(file: &File) -> io::Result<Stamp> {
@@ -413,6 +420,26 @@ mod tests {
         drop((file, sub));
         remove_dir(&dir, name("sub")).unwrap();
         assert!(sorted_names(&dir).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_that_cannot_be_listed_works_as_parent() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let rights = |mode| fs::set_permissions(temp.path(), PermissionsExt::from_mode(mode));
+        fs::write(temp.path().join("file"), "").unwrap();
+        rights(0o300).unwrap();
+        let result = open_parent(&temp.path().join("file")).and_then(|dir| {
+            stamp_child(&dir, name("file"))?;
+            create_private_file(&dir, name("new"))?;
+            rename_noreplace(&dir, name("new"), &dir, name("newer"))?;
+            sync_dir(&dir)?;
+            remove_file(&dir, name("newer"))
+        });
+        rights(0o700).unwrap();
+        result.unwrap();
     }
 
     #[test]

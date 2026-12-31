@@ -1,7 +1,9 @@
 //! Opens one source file and checks that it is what the walker listed and does not change.
 
+use std::collections::VecDeque;
 use std::io::{ErrorKind, Read};
 use std::ops::Deref;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail, ensure};
 use cap_std::fs::File;
@@ -115,6 +117,17 @@ impl SourceFile {
         }
     }
 
+    fn read_whole(&mut self) -> anyhow::Result<Slab> {
+        let len = self.opened.len as usize;
+        let mut slab = Slab(vec![0; len]);
+        let mut filled = 0;
+        while filled < len {
+            filled += self.read(&mut slab.0[filled..])?;
+        }
+        self.check_end()?;
+        Ok(slab)
+    }
+
     fn check_end(&mut self) -> anyhow::Result<()> {
         let reading = || format!("Error reading '{}'", self.path);
         let more = self
@@ -123,18 +136,64 @@ impl SourceFile {
             .take(1)
             .read_to_end(&mut Vec::new())
             .with_context(reading)?;
-        let now = platform::stamp_file(&self.file).with_context(reading)?;
-        ensure!(
-            more == 0 && now == self.opened,
+        ensure!(more == 0, self.changed());
+        self.check_unchanged()
+    }
+
+    fn check_unchanged(&self) -> anyhow::Result<()> {
+        let now = platform::stamp_file(&self.file)
+            .with_context(|| format!("Error reading '{}'", self.path))?;
+        ensure!(now == self.opened, self.changed());
+        Ok(())
+    }
+
+    fn changed(&self) -> String {
+        format!(
             "'{}' changed while it was read. Try again when nothing writes to it.",
             self.path
-        );
-        Ok(())
+        )
     }
 
     /// Whether the file has data besides its content, which the archive does not keep.
     fn has_extra_streams(&self) -> bool {
         platform::has_extra_streams(&self.file)
+    }
+}
+
+/// Large files that were read and are checked once more later. macOS changes the times of a file when a
+/// write ends, so a large write that is still running after the last read does not show yet. Linux
+/// changes them when a write starts. Smaller files showed no such case in many thousand tries.
+#[derive(Default)]
+pub struct Recheck(VecDeque<(SourceFile, Instant)>);
+
+impl Recheck {
+    /// Every waiting file needs a handle.
+    const MAX_FILES: usize = 4;
+
+    pub fn add(&mut self, file: SourceFile) -> anyhow::Result<()> {
+        if cfg!(target_os = "linux") || file.opened.len <= 4 << 20 {
+            return Ok(());
+        }
+        // The time that a write of the whole file can take, with a margin.
+        let wait = Duration::from_millis(20 + (file.opened.len >> 20).min(80));
+        self.0.push_back((file, Instant::now() + wait));
+        self.check(Self::MAX_FILES)
+    }
+
+    /// Checks files until at most `keep` are left, and all whose time has come.
+    pub fn check(&mut self, keep: usize) -> anyhow::Result<()> {
+        while let Some((_, due)) = self.0.front() {
+            let wait = due.saturating_duration_since(Instant::now());
+            if !wait.is_zero() {
+                if self.0.len() <= keep {
+                    break;
+                }
+                std::thread::sleep(wait);
+            }
+            let (file, _) = self.0.pop_front().expect("there is a first one");
+            file.check_unchanged()?;
+        }
+        Ok(())
     }
 }
 
@@ -146,12 +205,72 @@ pub fn prepare(parent: &OpenDir, name: &str, small: usize) -> anyhow::Result<(Pr
     if file.opened.len > small as u64 {
         return Ok((Prepared::Large(file), extra));
     }
-    let len = file.opened.len as usize;
-    let mut slab = Slab(vec![0; len]);
-    let mut filled = 0;
-    while filled < len {
-        filled += file.read(&mut slab.0[filled..])?;
+    Ok((Prepared::Small(file.read_whole()?), extra))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::time::Duration;
+
+    use cap_std::ambient_authority;
+    use cap_std::fs::Dir;
+
+    use super::*;
+
+    fn open(directory: &std::path::Path) -> SourceFile {
+        let dir = Dir::open_ambient_dir(directory, ambient_authority()).unwrap();
+        let mount = platform::stamp_dir(&dir).unwrap().mount;
+        let parent = OpenDir {
+            dir,
+            path: "Tree".into(),
+            mount,
+        };
+        SourceFile::open(&parent, "file").unwrap()
     }
-    file.check_end()?;
-    Ok((Prepared::Small(slab), extra))
+
+    #[test]
+    fn a_change_between_opening_and_the_last_read_is_found() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("file");
+        for (new, message) in [
+            ("other", "changed while it was read"),
+            ("longer", "changed while it was read"),
+            ("cut", "became shorter"),
+            ("first", ""),
+        ] {
+            fs::write(&path, "first").unwrap();
+            let mut file = open(temp.path());
+            if new == "first" {
+                assert_eq!(&*file.read_whole().unwrap(), b"first");
+                continue;
+            }
+            fs::write(&path, new).unwrap();
+            let error = file.read_whole().err().expect(new);
+            assert!(error.to_string().contains(message), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_large_file_is_checked_again_later() {
+        if cfg!(target_os = "linux") {
+            return; // There is no second check.
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("file");
+        for changes in [false, true] {
+            fs::write(&path, vec![1; 5 << 20]).unwrap();
+            let mut recheck = Recheck::default();
+            for _ in 0..2 * Recheck::MAX_FILES {
+                recheck.add(open(temp.path())).unwrap();
+                assert!(recheck.0.len() <= Recheck::MAX_FILES);
+            }
+            if changes {
+                fs::write(&path, vec![2; 5 << 20]).unwrap();
+            }
+            let start = Instant::now();
+            assert_eq!(recheck.check(0).is_err(), changes);
+            assert!(start.elapsed() < Duration::from_secs(5));
+        }
+    }
 }

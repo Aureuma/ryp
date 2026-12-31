@@ -27,7 +27,7 @@ x86-64 builds, so a Mac with Apple silicon needs Rosetta for it. The `compatibil
 | `compat_tests.rs` | files made by rypt 0.8.0 (`fixtures`) decrypt |
 | `differential_tests.rs` | ryp and the old programs decrypt each other's files |
 | `directory_tests.rs` | directories through the program: round trips, names, credentials, suffixes, `--output`, `--verify`, existing targets, several inputs |
-| `directory_safety_tests.rs` | links, special files, unsafe names, changed sources, failed writes. Nothing outside the target is touched, and no partial directory appears |
+| `directory_safety_tests.rs` | links, special files, unsafe names, changed sources, failed writes. Nothing outside the target is touched, and no partial directory appears. An ignored test fills a small disk image on macOS |
 | `parallel_directory_tests.rs` | the same records and the same restored directory for every number of workers |
 | `directory_vectors` | directory records in hexadecimal, written by hand. They never change |
 | `force_tests.rs` | safety checks, and `--force` |

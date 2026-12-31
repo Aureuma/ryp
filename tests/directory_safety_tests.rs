@@ -173,6 +173,14 @@ fn start(command: &mut Command) -> Running {
 }
 
 impl Running {
+    /// Unix keeps the number of the process for this test until `wait`, so signals always have the right
+    /// target.
+    #[cfg(unix)]
+    fn has_ended(&mut self) -> bool {
+        unix::wait_state(self, libc::WEXITED | libc::WNOHANG)
+    }
+
+    #[cfg(not(unix))]
     fn has_ended(&mut self) -> bool {
         self.0.as_mut().unwrap().try_wait().unwrap().is_some()
     }
@@ -625,25 +633,32 @@ mod unix {
 
     fn send(running: &Running, signal: libc::c_int) {
         let id = running.0.as_ref().unwrap().id();
-        // SAFETY: the child is not reaped yet, so the number is still its own.
+        // SAFETY: only `finish` reaps the child, so the number is still its own.
         assert_eq!(unsafe { libc::kill(id as libc::pid_t, signal) }, 0);
     }
 
     /// Stops all threads of the process. Returns when it has stopped or ended.
     pub fn pause(running: &Running) {
         send(running, libc::SIGSTOP);
+        assert!(wait_state(running, libc::WSTOPPED | libc::WEXITED));
+    }
+
+    /// Whether the process is in one of the states, and waits for it unless `options` has WNOHANG.
+    pub fn wait_state(running: &Running, options: libc::c_int) -> bool {
         let id = running.0.as_ref().unwrap().id();
-        let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::uninit();
-        // SAFETY: `info` has room for the result. WNOWAIT leaves the child for `Child::wait`.
-        let result = unsafe {
-            libc::waitid(
+        let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
+        // SAFETY: `info` has room for the result, and all zeros are valid if the call does not fill it.
+        // WNOWAIT leaves the child for `Child::wait`.
+        unsafe {
+            let result = libc::waitid(
                 libc::P_PID,
                 id as libc::id_t,
                 info.as_mut_ptr(),
-                libc::WSTOPPED | libc::WEXITED | libc::WNOWAIT,
-            )
-        };
-        assert_eq!(result, 0, "{}", std::io::Error::last_os_error());
+                options | libc::WNOWAIT,
+            );
+            assert_eq!(result, 0, "{}", std::io::Error::last_os_error());
+            info.assume_init().si_pid() != 0
+        }
     }
 
     pub fn resume(running: &Running) {
@@ -935,7 +950,7 @@ mod unix {
                 fs::remove_file(place.work.join("x.ryp")).unwrap();
             }
         } else {
-            assert_refused(&output, "Too many open files", &case);
+            assert_refused(&output, &format!("os error {}", libc::EMFILE), &case);
         }
         assert_same(&before, &tree(place.temp.path()), &case);
         output.status.success()
@@ -1321,6 +1336,16 @@ mod unix {
 
     #[test]
     fn a_source_stays_if_its_output_changes_after_its_job() {
+        {
+            let place = Place::new();
+            place.write("first", "first");
+            place.write("big", vec![b'b'; BIG]);
+            let running = place.start_halfway(&mut place.ryp(&["-D", "first", "big"]));
+            fs::remove_file(place.work.join("first.ryp")).unwrap();
+            resume(&running);
+            assert_refused(&running.finish(), "'first' was not deleted", "no output");
+            assert_eq!(place.names(), ["big.ryp", "first"]);
+        }
         for as_other_file in [false, true] {
             let place = Place::new();
             place.write("first", "first");
@@ -1338,6 +1363,26 @@ mod unix {
             assert_refused(&running.finish(), message, &case);
             assert_eq!(place.names(), ["big.ryp", "first", "first.ryp"], "{case}");
         }
+    }
+
+    /// ryp does not know which names a disk takes for the same, so `-f` replaces the first output here.
+    #[test]
+    fn an_original_stays_if_a_later_job_replaces_its_output() {
+        let place = Place::new();
+        place.write("composed", "first");
+        place.write("decomposed", "second");
+        let [composed, decomposed] = ["\u{e9}.ryp", "e\u{301}.rypt"];
+        place.succeed(&["-o", composed, "composed"]);
+        place.succeed(&["-S", ".rypt", "-o", decomposed, "decomposed"]);
+        let output = start(&mut place.ryp(&["-d", "-f", "-D", composed, decomposed])).finish();
+        if fs::metadata(place.work.join("e\u{301}")).unwrap().len() == 5 {
+            // Here they are different names, and nothing was replaced.
+            return assert_success(&output);
+        }
+        assert_refused(&output, "because another program changed", "normalization");
+        fs::remove_file(place.work.join("e\u{301}")).unwrap();
+        place.succeed(&["-d", composed]);
+        assert_eq!(fs::read(place.work.join("\u{e9}")).unwrap(), b"first");
     }
 
     #[test]

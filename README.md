@@ -104,6 +104,8 @@ $ ryp -d --private-key recipient-key -o Vacation Private.ryp
   a script, and with `-q`. A name given with `-o` is never changed.
 - Only names and contents are kept, including hidden files and empty folders. Dates, permissions, owners,
   tags and other attributes are not. A folder with a link in it is refused.
+- Close programs that write to the folder first. ryp stops if it notices a change, but it cannot freeze the
+  folder.
 - Restoring a folder needs ryp 0.11.0 or later. [Recovery](docs/directory-recovery.md) says what to do with
   an older version.
 
@@ -167,8 +169,8 @@ cryptography. The chunks are encrypted in order by a single thread, so throughpu
 one core and does not grow with the number of cores. Six chunk buffers circulate, so memory does not grow
 with the file: encrypting 1 GB took 9 MB of memory.
 
-GitHub Actions times every change and stops a release that is much slower than before. Those numbers are in
-the [benchmark history](benchmarks/HISTORY.md).
+GitHub Actions times every change on a large file in memory, and stops a release that is much slower there
+than before. Those numbers are in the [benchmark history](benchmarks/HISTORY.md).
 
 ## Development
 

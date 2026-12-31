@@ -192,6 +192,11 @@ takes longer: 0.28 instead of 0.15 seconds for 1,000 files. For large files the 
 runs on one core. `RYP_TREE_WORKERS` sets the number, up to 4, for tests and
 `cargo bench --bench directory`.
 
+A file must look the same before and after it is read. macOS changes the times of a file only when a write
+ends, so a large write that is still running does not show at once. Outside of Linux, ryp therefore checks
+files over 4 MiB again up to 0.1 seconds later. A program that writes slower than that, or through a memory
+map, can still go unnoticed.
+
 Before the final rename, a restore syncs every file on macOS and the whole filesystem on Linux. On Windows it
 does not, so a power failure right after the end can damage a restored directory. The encrypted file is
 always synced and always kept.

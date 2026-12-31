@@ -11,7 +11,7 @@ use std::thread::{Builder, JoinHandle};
 use super::name::check;
 use super::policy::Policy;
 use super::pool::Pool;
-use super::prepare::{Prepared, Slab, SourceFile, prepare};
+use super::prepare::{Prepared, Recheck, Slab, SourceFile, prepare};
 use super::walk::{DirCheck, OpenDir, WalkEvent, Walker};
 use super::window::{Hold, Ticket, Window};
 use super::{TreeStats, records};
@@ -72,6 +72,7 @@ pub struct TreeReader {
     record: Vec<u8>,
     position: usize,
     body: Body,
+    recheck: Recheck,
     done: bool,
     encoded: Encoded,
     result: Arc<Mutex<Encoded>>,
@@ -104,6 +105,7 @@ impl TreeReader {
             record,
             position: 0,
             body: Body::None,
+            recheck: Recheck::default(),
             done: false,
             encoded: Encoded::default(),
             result: Arc::clone(&result),
@@ -145,7 +147,9 @@ impl TreeReader {
     fn advance(&mut self) -> anyhow::Result<()> {
         self.record.clear();
         self.position = 0;
-        self.body = Body::None;
+        if let Body::Large { file, .. } = std::mem::replace(&mut self.body, Body::None) {
+            self.recheck.add(file)?;
+        }
         let (item, hold) = self.next_item()?;
         match item {
             Item::Enter { name } => {
@@ -184,6 +188,7 @@ impl TreeReader {
             Item::End(check) => {
                 check.verify()?;
                 self.finish_walk()?;
+                self.recheck.check(0)?;
                 records::end(&mut self.record);
                 self.done = true;
                 *self.result.lock().unwrap() = self.encoded;

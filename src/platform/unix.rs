@@ -1,9 +1,11 @@
-use std::ffi::{CStr, CString, OsStr, OsString};
+use std::ffi::{CStr, CString, OsStr, OsString, c_int};
+use std::fs;
 use std::io;
 use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, IntoRawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::fchown;
+use std::path::Path;
 
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt, OpenOptionsSyncExt};
 use cap_std::fs::{
@@ -154,6 +156,19 @@ pub fn create_private_file(parent: &Dir, name: &OsStr) -> io::Result<File> {
         let _ = parent.remove_file(name);
     })?;
     Ok(file)
+}
+
+pub fn open_dir_to_search(path: &Path) -> io::Result<Dir> {
+    #[cfg(target_os = "macos")]
+    const SEARCH: c_int = libc::O_SEARCH;
+    #[cfg(target_os = "linux")]
+    const SEARCH: c_int = libc::O_PATH;
+
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, SEARCH | libc::O_DIRECTORY);
+    let file = options.open(path)?;
+    Ok(Dir::from_std_file(file))
 }
 
 pub fn create_private_dir(parent: &Dir, name: &OsStr) -> io::Result<Dir> {
@@ -609,10 +624,8 @@ fn is_unsupported(error: &io::Error) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::os::unix::net::UnixListener;
-    use std::path::Path;
 
     use cap_std::ambient_authority;
 

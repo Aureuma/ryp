@@ -22,9 +22,14 @@ streams still decrypt in both directions with rypt 0.8.0 and older versions of r
 - With `-f`, the existing file is replaced and not overwritten in place. Its access rights and extended
   attributes stay. Its other hard links keep the old content. Its folder must be writable, its own rights
   must allow to read and delete it, and the disk needs space for both.
+- With `-f`, an existing output that is a device, a named pipe or a link to nothing is refused.
+- Every output is written to the disk before it appears. This takes some milliseconds for each file on many
+  disks, so a batch of many small files takes longer.
 - Ctrl-C removes unfinished output before the program ends.
-- `--discard-inputs` with several files decrypts nothing if one of them is missing or cannot be decrypted.
-- If several inputs have the same output, all of them are refused. Before, the first one was encrypted.
+- `--discard-inputs` with several files does nothing if one of them is missing, if an output exists, or if one
+  cannot be decrypted. For decryption this check derives every key a second time.
+- `--discard-inputs` with `-f` keeps a named pipe.
+- If several inputs have the same output name, all of them are refused. Before, the first one was encrypted.
 - A file name that ends with a dot keeps the dot: `notes.` becomes `notes..ryp`. A suffix set with `-S` can
   contain a dot.
 

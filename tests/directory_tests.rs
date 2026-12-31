@@ -499,6 +499,10 @@ fn anything_with_the_same_name_is_in_the_way() -> Result<()> {
             let output = sandbox.unchanged(|| sandbox.run(args))?;
             assert_failure_with(&output, "Error creating 'Photos'");
         }
+        // A person can also not get another name than the one after -o.
+        let args = ["-d", "-o", "Photos", "Photos.ryp"];
+        let output = sandbox.unchanged(|| sandbox.run_at_terminal(&args, ""))?;
+        assert_failure_with(&output, "Error creating 'Photos'");
         assert_success(&sandbox.run_at_terminal(&["-d", "Photos.ryp"], "")?);
         assert_same_tree(&sandbox.tree("Photos (restored)")?, &tree);
         fs::remove_dir_all(sandbox.path("Photos (restored)"))?;
