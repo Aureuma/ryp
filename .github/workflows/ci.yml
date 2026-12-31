@@ -40,6 +40,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+        target: ['']
+        include:
+          # The C library of the Linux releases.
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -47,9 +51,21 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install
+      - if: matrix.target
+        run: |
+          rustup target add "$TARGET"
+          sudo apt-get update && sudo apt-get install -y musl-tools
+          echo "CARGO_BUILD_TARGET=$TARGET" >> "$GITHUB_ENV"
+        env:
+          TARGET: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.target }}
       - run: cargo build --locked --all-targets
       - run: cargo test --locked --no-fail-fast
+      # Fills a small disk image.
+      - if: runner.os == 'macOS'
+        run: cargo test --locked --test directory_safety_tests -- --ignored
       - run: cargo run --locked -- --version
 
   # Exchanges files in both directions with the last binary the original author released and with the
