@@ -1375,7 +1375,13 @@ mod unix {
         place.succeed(&["-o", composed, "composed"]);
         place.succeed(&["-S", ".rypt", "-o", decomposed, "decomposed"]);
         let output = start(&mut place.ryp(&["-d", "-f", "-D", composed, decomposed])).finish();
-        if fs::metadata(place.work.join("e\u{301}")).unwrap().len() == 5 {
+        if place
+            .names()
+            .iter()
+            .filter(|name| !name.contains('.'))
+            .count()
+            == 4
+        {
             // Here they are different names, and nothing was replaced.
             return assert_success(&output);
         }

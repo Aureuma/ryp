@@ -1,8 +1,7 @@
 use std::ffi::{CStr, CString, OsStr, OsString, c_int};
-use std::fs;
 use std::io;
 use std::mem::MaybeUninit;
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, IntoRawFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, IntoRawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::fchown;
 use std::path::Path;
@@ -164,10 +163,14 @@ pub fn open_dir_to_search(path: &Path) -> io::Result<Dir> {
     #[cfg(target_os = "linux")]
     const SEARCH: c_int = libc::O_PATH;
 
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, SEARCH | libc::O_DIRECTORY);
-    let file = options.open(path)?;
+    let path = c_string(path.as_os_str())?;
+    // The standard library removes O_PATH, which musl counts as an access mode.
+    // SAFETY: the path is a C string. On success the descriptor is new and belongs to us.
+    let file = unsafe {
+        let fd = libc::open(path.as_ptr(), SEARCH | libc::O_DIRECTORY | libc::O_CLOEXEC);
+        check(fd)?;
+        std::fs::File::from_raw_fd(fd)
+    };
     Ok(Dir::from_std_file(file))
 }
 
@@ -624,6 +627,7 @@ fn is_unsupported(error: &io::Error) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::os::unix::net::UnixListener;
 
