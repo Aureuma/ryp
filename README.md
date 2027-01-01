@@ -144,7 +144,7 @@ used. ryp is for what age does not offer: thresholds, required combinations and 
 ## Benchmarks
 
 <!-- tools:start -->
-Measured on 2026-12-30 on one machine:
+Measured on 2027-01-01 on one machine:
 Mac Studio, Apple M5 Ultra, 30 cores (10 Super and 20 Performance), 96 GB of memory, macOS 27.3.
 Every tool ran on it with the same input,
 [enwik9](https://mattmahoney.net/dc/textdata.html), the 1,000,000,000 byte file of the Large Text
@@ -156,11 +156,11 @@ does not detect changed data. rypt has no build for Apple silicon, so it ran thr
 
 | Tool | Version | Encrypt throughput | Decrypt throughput |
 |---|---|--:|--:|
-| ryp | 0.10.2 | 721 MiB/s | 719 MiB/s |
-| rypt | 0.8.0 | 832 MiB/s | 843 MiB/s |
-| age | 1.4.0 | 941 MiB/s | 918 MiB/s |
-| GnuPG | 2.5.24 | 164 MiB/s | 230 MiB/s |
-| OpenSSL | 4.1.1 | 866 MiB/s | 1373 MiB/s |
+| ryp | 0.11.0 | 747 MiB/s | 747 MiB/s |
+| rypt | 0.8.0 | 865 MiB/s | 862 MiB/s |
+| age | 1.4.0 | 1022 MiB/s | 971 MiB/s |
+| GnuPG | 2.5.24 | 185 MiB/s | 238 MiB/s |
+| OpenSSL | 4.1.1 | 929 MiB/s | 1520 MiB/s |
 <!-- tools:end -->
 
 ryp moves data through a pipeline of three threads: one reads, one encrypts or decrypts, and one writes.

@@ -1,6 +1,6 @@
 # Changelog
 
-## [v0.11.0] - Unreleased
+## [v0.11.0] - 2027-01-01
 
 ryp encrypts folders without another archiver. Restoring a folder needs ryp 0.11.0 or later. Files and
 streams still decrypt in both directions with rypt 0.8.0 and older versions of ryp.
@@ -35,9 +35,9 @@ streams still decrypt in both directions with rypt 0.8.0 and older versions of r
 
 ### Fixed
 
-- `--discard-inputs` and the question at the end no longer delete a file that another program replaced or
-  changed after ryp started to read it. All earlier versions delete it. They also keep it if another program
-  replaced the new output. A program that writes through a memory map can still change a file unnoticed.
+- `--discard-inputs` and the question at the end no longer delete an original that another program replaced
+  or changed after ryp started to read it, or whose new output another program replaced. All earlier versions
+  delete it. ryp still cannot notice a program that writes through a memory map.
 
 ### Limits
 
