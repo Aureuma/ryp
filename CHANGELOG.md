@@ -4,7 +4,7 @@
 
 ### Changed
 
-- The Homebrew formula now follows a new release within about an hour.
+- The Homebrew formula now updates itself. If nobody starts the update after a release, it can take some hours.
 
 ### Fixed
 

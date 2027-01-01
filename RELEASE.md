@@ -82,7 +82,7 @@ upload, the `build` job unpacks the archive, and encrypts, verifies and restores
    shasum -a 256 -c checksums.txt
    ```
 
-8. The tap looks for a new release every hour and then updates its formula. To update it at once, start it:
+8. Start the update of the Homebrew formula:
 
    ```sh
    gh workflow run update-formula -R Aureuma/homebrew-ryp
@@ -90,10 +90,11 @@ upload, the `build` job unpacks the archive, and encrypts, verifies and restores
 
    Then check it with `brew update && brew upgrade ryp`.
 
-Homebrew users get a release up to about an hour late, because this workflow cannot write to the tap without a
-secret. In return, there is no secret to create or to renew. After 60 days without activity in the tap, GitHub
-turns its schedule off. The [README of the tap](https://github.com/Aureuma/homebrew-ryp#updates) says how to turn
-it on again, and how to update the formula by hand if the workflow fails.
+This workflow cannot start step 8 itself, because that needs a secret for the tap. Without step 8, the tap finds
+the release by its own schedule. That is set to every hour, but GitHub often starts it only every 5 to 8 hours.
+In return, there is no secret to create or to renew. After 60 days without activity in the tap, GitHub turns the
+schedule off. The [README of the tap](https://github.com/Aureuma/homebrew-ryp#updates) says how to turn it on
+again, and how to update the formula by hand if the workflow fails.
 
 ## Compatibility
 
@@ -141,7 +142,7 @@ The `publish` job needs the `benchmark` job, so a slowdown stops the release bef
   commit as `vX.Y.1` by the same steps, and add "Superseded by vX.Y.1" to the notes of the broken
   one.
 - Rollback for users: mark the last good release as the latest one, with
-  `gh release edit vX.Y.0 --latest`. The tap then goes back to it within about an hour. A change of the formula
-  by hand does not last, because the tap follows the latest release. Old releases stay available.
+  `gh release edit vX.Y.0 --latest`, and then do step 8 of the release. A change of the formula by hand does not
+  last, because the tap follows the latest release. Old releases stay available.
 - A change to the file format is never part of a normal release. `ci` stops it when the
   compatibility job or the fixtures fail.
