@@ -709,8 +709,15 @@ mod tests {
         }
         let opened = open_child_file(&dir, name("fifo")).unwrap();
         assert_eq!(stamp_file(&opened).unwrap().kind, Kind::Special);
-        drop(opened);
-        assert!(open_replaced_file(&dir, name("fifo")).is_err());
+        // While somebody reads the pipe, it opens, and the caller must check the kind.
+        let replaced = open_replaced_file(&dir, name("fifo")).unwrap();
+        assert_eq!(stamp_file(&replaced).unwrap().kind, Kind::Special);
+        drop((opened, replaced));
+        // Without a reader this is an error. But a process that another test starts right now can still have
+        // the reader from above.
+        if let Ok(replaced) = open_replaced_file(&dir, name("fifo")) {
+            assert_eq!(stamp_file(&replaced).unwrap().kind, Kind::Special);
+        }
         assert!(open_child_file(&dir, name("socket")).is_err());
     }
 
