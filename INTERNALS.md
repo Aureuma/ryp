@@ -201,6 +201,11 @@ Before the final rename, a restore syncs every file on macOS and the whole files
 does not, so a power failure right after the end can damage a restored directory. The encrypted file is
 always synced and always kept.
 
+On macOS, a sync gives the data to the drive but does not empty the cache of the drive, which takes many
+milliseconds for each file. So a power failure right after the end can still lose or damage a new result there.
+Before ryp deletes an original file, it also empties this cache. An unfinished `.ryp-` file or folder can stay
+behind, see [directory-recovery.md](docs/directory-recovery.md#leftover-ryp--files-and-folders).
+
 ### Content that is not kept
 
 The records have only names and contents. There is no field for owners, dates, permissions, extended
