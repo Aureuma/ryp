@@ -267,3 +267,29 @@ Other tools on the same machine, one 256 MiB file, best of three:
 | Decrypt, 1 KiB files, public key | 2808 files/s | 2109 files/s | +33.1 % | n/a | n/a |
 | Encrypt, 1 KiB files, 2 of 3 keys | 2451 files/s | 2257 files/s | +8.6 % | n/a | n/a |
 | Decrypt, 1 KiB files, 2 of 3 keys | 3236 files/s | 2346 files/s | +37.9 % | n/a | n/a |
+
+## 2027-01-01 00:22 UTC, ryp 0.11.0
+
+- Commit: [`b1141abe40de3a0abffe33ebc4930dca57d51205`](https://github.com/Aureuma/ryp/commit/b1141abe40de3a0abffe33ebc4930dca57d51205)
+- Rust: rustc 1.101.0 (4fe83d837 2026-12-22)
+- Libraries: libsodium 1.0.23, libsodium-sys-stable 1.25.0, prost 0.14.6
+- Runner: ubuntu-24.04-arm, Neoverse-V3, 4 cores
+- Run: https://github.com/Aureuma/ryp/actions/runs/53061061965, median of 11 rounds
+- Check: passed, no metric is more than 20 % below the v0.10.0 code
+
+| Metric | Median | v0.10.0 code, same run | Change, same run | Since BASELINE record | Since previous record |
+|---|--:|--:|--:|--:|--:|
+| Encrypt, 1 KiB files | 2384 files/s | 2220 files/s | +7.4 % | n/a | -5.9 % |
+| Decrypt, 1 KiB files | 3141 files/s | 2318 files/s | +35.5 % | n/a | -6.4 % |
+| Encrypt, 1 MiB files | 351 MB/s | 367 MB/s | -4.3 % | n/a | -2.0 % |
+| Decrypt, 1 MiB files | 353 MB/s | 369 MB/s | -4.4 % | n/a | -2.6 % |
+| Encrypt, enwik9 stream | 536 MB/s | 537 MB/s | -0.2 % | n/a | -0.1 % |
+| Decrypt, enwik9 stream | 536 MB/s | 537 MB/s | -0.2 % | n/a | -0.1 % |
+| Encrypt, enwik9 stream `--fast` | 3138 MB/s | 3158 MB/s | -0.7 % | n/a | -1.5 % |
+| Decrypt, enwik9 stream `--fast` | 3285 MB/s | 3284 MB/s | +0.0 % | n/a | +0.1 % |
+| Encrypt, 1 KiB stream, password | 7.9 runs/s | 7.9 runs/s | -0.4 % | n/a | -3.7 % |
+| Decrypt, 1 KiB stream, password | 7.9 runs/s | 7.9 runs/s | +0.2 % | n/a | -4.7 % |
+| Encrypt, 1 KiB files, public key | 2103 files/s | 1995 files/s | +5.5 % | n/a | -4.6 % |
+| Decrypt, 1 KiB files, public key | 2645 files/s | 2054 files/s | +28.8 % | n/a | -5.8 % |
+| Encrypt, 1 KiB files, 2 of 3 keys | 2346 files/s | 2216 files/s | +5.9 % | n/a | -4.3 % |
+| Decrypt, 1 KiB files, 2 of 3 keys | 3064 files/s | 2287 files/s | +34.0 % | n/a | -5.3 % |
