@@ -226,8 +226,9 @@ pub fn sync_tree(root: &Dir) -> io::Result<()> {
     system::sync_tree(root)
 }
 
-/// Whether the file has data that ryp does not keep: a resource fork or alternate streams.
-pub fn has_extra_streams(file: &File) -> bool {
+/// Whether the file has data that ryp does not keep: a resource fork or alternate streams. Fails if the
+/// system cannot tell.
+pub fn has_extra_streams(file: &File) -> io::Result<bool> {
     system::has_extra_streams(file)
 }
 

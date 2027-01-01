@@ -154,9 +154,10 @@ impl SourceFile {
         )
     }
 
-    /// Whether the file has data besides its content, which the archive does not keep.
+    /// Whether the file has data besides its content, which the archive does not keep. If the system cannot
+    /// tell, a warning for nothing is better than none for lost data.
     fn has_extra_streams(&self) -> bool {
-        platform::has_extra_streams(&self.file)
+        platform::has_extra_streams(&self.file).unwrap_or(true)
     }
 }
 

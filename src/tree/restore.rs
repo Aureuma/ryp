@@ -252,11 +252,12 @@ mod tests {
         sink.end_file()
     }
 
-    /// A hang becomes a failure instead of a test run that never ends.
+    /// A hang becomes a failure instead of a test run that never ends. The limit is long, because each
+    /// file is synced on macOS, and that took 27 seconds here while other programs flushed the drive.
     fn within<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
         let (sender, receiver) = channel();
         let worker = thread::spawn(move || sender.send(work()).ok());
-        match receiver.recv_timeout(Duration::from_secs(20)) {
+        match receiver.recv_timeout(Duration::from_secs(300)) {
             Ok(result) => result,
             Err(_) if worker.is_finished() => panic!("the work failed"),
             Err(_) => panic!("the test hangs"),

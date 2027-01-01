@@ -6,6 +6,11 @@
 
 - The Homebrew formula now follows a new release within about an hour.
 
+### Fixed
+
+- ryp now also warns if it cannot tell whether a file has a resource fork or alternate data streams, which an
+  encrypted folder does not keep. It said nothing before.
+
 ## [v0.11.0] - 2027-01-01
 
 ryp encrypts folders without another archiver. Restoring a folder needs ryp 0.11.0 or later. Files and

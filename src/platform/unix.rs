@@ -567,7 +567,7 @@ pub fn is_placeholder(_file: &File) -> io::Result<bool> {
 }
 
 #[cfg(target_os = "macos")]
-pub fn has_extra_streams(file: &File) -> bool {
+pub fn has_extra_streams(file: &File) -> io::Result<bool> {
     // SAFETY: the name is a C string. Without a buffer the call only returns the size.
     let size = unsafe {
         libc::fgetxattr(
@@ -579,12 +579,22 @@ pub fn has_extra_streams(file: &File) -> bool {
             0,
         )
     };
-    size > 0
+    match check(size as i64) {
+        // EPERM means that this kind of file cannot have any, such as a `._` file on an exFAT disk. A file
+        // whose access list forbids to ask gives EACCES.
+        Err(error)
+            if matches!(error.raw_os_error(), Some(libc::ENOATTR | libc::EPERM))
+                || is_unsupported(&error) =>
+        {
+            Ok(false)
+        }
+        result => result.map(|()| size > 0),
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn has_extra_streams(_file: &File) -> bool {
-    false
+pub fn has_extra_streams(_file: &File) -> io::Result<bool> {
+    Ok(false)
 }
 
 pub fn raise_handle_limit() -> usize {
@@ -771,9 +781,35 @@ mod tests {
         fs::write(temp.path().join("file"), "abc").unwrap();
         let dir = open(temp.path());
         let file = open_child_file(&dir, name("file")).unwrap();
-        assert!(!has_extra_streams(&file));
-        fs::write(temp.path().join("file/..namedfork/rsrc"), "fork").unwrap();
-        assert!(has_extra_streams(&file));
+        assert!(!has_extra_streams(&file).unwrap());
+        // Not by a write to `file/..namedfork/rsrc`: macOS can take almost a millisecond to show that fork
+        // through a handle that was open before.
+        // SAFETY: the descriptor is open, the name is a C string, and the size is that of the value.
+        check(unsafe {
+            libc::fsetxattr(
+                file.as_raw_fd(),
+                c"com.apple.ResourceFork".as_ptr(),
+                b"fork".as_ptr().cast(),
+                4,
+                0,
+                0,
+            )
+        })
+        .unwrap();
+        assert!(has_extra_streams(&file).unwrap());
+
+        // Without an answer there must be an error and not a "no".
+        let mut chmod = std::process::Command::new("/bin/chmod");
+        let status = chmod.args(["+a", "everyone deny readextattr"]);
+        assert!(
+            status
+                .arg(temp.path().join("file"))
+                .status()
+                .unwrap()
+                .success()
+        );
+        let error = has_extra_streams(&file).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(libc::EACCES), "{error}");
     }
 
     /// Until its access list is there, a file must not be open to others.

@@ -644,7 +644,12 @@ fn a_resource_fork_causes_a_warning() -> Result<()> {
     let sandbox = Sandbox::new(908)?;
     let files = [("a", Some("1")), ("b", Some("2"))];
     util::build_tree(&sandbox.path("Photos"), &files)?;
-    std::fs::write(sandbox.path("Photos/a/..namedfork/rsrc"), "fork")?;
+    // A write to `a/..namedfork/rsrc` can show a little later.
+    let status = std::process::Command::new("/usr/bin/xattr")
+        .args(["-w", "com.apple.ResourceFork", "fork"])
+        .arg(sandbox.path("Photos/a"))
+        .status()?;
+    assert!(status.success());
     let warning = "Warning: ryp keeps only the normal content of files. Files that also have a resource fork or alternate data streams: 1";
     let output = sandbox.run_at_terminal(&["Photos"], "")?;
     assert_success(&output);

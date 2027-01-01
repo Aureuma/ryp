@@ -21,9 +21,9 @@ use windows_sys::Wdk::Storage::FileSystem::{
     FileRenameInformation, NtCreateFile, NtSetInformationFile,
 };
 use windows_sys::Win32::Foundation::{
-    ERROR_FILE_NOT_FOUND, ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_MORE_DATA,
-    ERROR_NO_MORE_FILES, ERROR_NOT_SUPPORTED, ERROR_STOPPED_ON_SYMLINK, HANDLE, LocalFree,
-    NTSTATUS, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, UNICODE_STRING,
+    ERROR_FILE_NOT_FOUND, ERROR_HANDLE_EOF, ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER,
+    ERROR_MORE_DATA, ERROR_NO_MORE_FILES, ERROR_NOT_SUPPORTED, ERROR_STOPPED_ON_SYMLINK, HANDLE,
+    LocalFree, NTSTATUS, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, UNICODE_STRING,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo,
@@ -627,7 +627,7 @@ pub fn is_placeholder(file: &File) -> io::Result<bool> {
     Ok(basic.FileAttributes & recalled != 0)
 }
 
-pub fn has_extra_streams(file: &File) -> bool {
+pub fn has_extra_streams(file: &File) -> io::Result<bool> {
     /// The mark of a downloaded file. A copy does not need it.
     const DOWNLOAD_MARK: &str = ":Zone.Identifier:$DATA";
 
@@ -641,8 +641,13 @@ pub fn has_extra_streams(file: &File) -> bool {
             size_of_val(&buffer) as u32,
         )
     });
-    if let Err(error) = result {
-        return is(&error, &[ERROR_MORE_DATA]);
+    match result {
+        Err(error) if is(&error, &[ERROR_MORE_DATA]) => return Ok(true),
+        // FAT has no streams. The other code means an empty list.
+        Err(error) if is_unsupported(&error) || is(&error, &[ERROR_HANDLE_EOF]) => {
+            return Ok(false);
+        }
+        result => result?,
     }
     // The first entry is the content of the file.
     let mut entry = buffer.as_ptr().cast::<FILE_STREAM_INFO>();
@@ -652,14 +657,14 @@ pub fn has_extra_streams(file: &File) -> bool {
         let name = unsafe {
             let next = (*entry).NextEntryOffset;
             if next == 0 {
-                return false;
+                return Ok(false);
             }
             entry = entry.byte_add(next as usize);
             let units = (*entry).StreamNameLength as usize / size_of::<u16>();
             std::slice::from_raw_parts((&raw const (*entry).StreamName).cast::<u16>(), units)
         };
         if String::from_utf16_lossy(name) != DOWNLOAD_MARK {
-            return true;
+            return Ok(true);
         }
     }
 }
@@ -870,8 +875,8 @@ mod tests {
         fs::write(temp.path().join("file"), "abc").unwrap();
         let dir = open(temp.path());
         let file = open_child_file(&dir, OsStr::new("file")).unwrap();
-        assert!(!has_extra_streams(&file));
+        assert!(!has_extra_streams(&file).unwrap());
         fs::write(temp.path().join("file:extra"), "abc").unwrap();
-        assert!(has_extra_streams(&file));
+        assert!(has_extra_streams(&file).unwrap());
     }
 }
