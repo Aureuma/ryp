@@ -1,8 +1,8 @@
 # Releasing ryp
 
 The GitHub Release is the release. [`release.yml`](.github/workflows/release.yml) builds and
-publishes it when a version tag arrives, if the tests and the benchmark pass. Homebrew then follows from the
-[tap](https://github.com/Aureuma/homebrew-ryp). ryp is not published on crates.io, and
+publishes it when a version tag arrives, if the tests and the benchmark pass. The
+[Homebrew tap](https://github.com/Aureuma/homebrew-ryp) then follows by itself. ryp is not published on crates.io, and
 `publish = false` in `Cargo.toml` keeps it that way until the owner decides otherwise.
 
 ## Version
@@ -82,13 +82,18 @@ upload, the `build` job unpacks the archive, and encrypts, verifies and restores
    shasum -a 256 -c checksums.txt
    ```
 
-8. The `tap` job then points the Homebrew formula to the release. Check it with
-   `brew update && brew upgrade ryp`.
+8. The tap looks for a new release every hour and then updates its formula. To update it at once, start it:
 
-The `tap` job needs the secret `HOMEBREW_TAP_TOKEN` in this repository: a fine-grained personal access
-token for `Aureuma/homebrew-ryp` only, with read and write access to its contents. Without it, or when it
-has expired, the job fails after the release is out. Set the secret and rerun the failed job, or update the
-formula by hand as the README of the tap says.
+   ```sh
+   gh workflow run update-formula -R Aureuma/homebrew-ryp
+   ```
+
+   Then check it with `brew update && brew upgrade ryp`.
+
+Homebrew users get a release up to about an hour late, because this workflow cannot write to the tap without a
+secret. In return, there is no secret to create or to renew. After 60 days without activity in the tap, GitHub
+turns its schedule off. The [README of the tap](https://github.com/Aureuma/homebrew-ryp#updates) says how to turn
+it on again, and how to update the formula by hand if the workflow fails.
 
 ## Compatibility
 
@@ -135,7 +140,8 @@ The `publish` job needs the `benchmark` job, so a slowdown stops the release bef
 - A published release is broken: do not delete it or replace its files. Fix `main`, release that
   commit as `vX.Y.1` by the same steps, and add "Superseded by vX.Y.1" to the notes of the broken
   one.
-- Rollback for users: point the formula in the tap back to the last good version, or download the
-  older asset. Old releases stay available.
+- Rollback for users: mark the last good release as the latest one, with
+  `gh release edit vX.Y.0 --latest`. The tap then goes back to it within about an hour. A change of the formula
+  by hand does not last, because the tap follows the latest release. Old releases stay available.
 - A change to the file format is never part of a normal release. `ci` stops it when the
   compatibility job or the fixtures fail.

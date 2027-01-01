@@ -149,32 +149,3 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-
-  # Points the Homebrew formula to the new release. The token of this workflow cannot write there.
-  tap:
-    needs: publish
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions: {}
-    concurrency:
-      group: homebrew-tap
-      queue: max
-    steps:
-      - name: Require the token
-        run: |
-          [ -n "$TOKEN" ] || { echo "::error::The secret HOMEBREW_TAP_TOKEN is missing. The release is out, but the Homebrew formula is not updated. See RELEASE.md"; exit 1; }
-        env:
-          TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: Aureuma/homebrew-ryp
-          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-      - run: |
-          version=${GITHUB_REF_NAME#v}
-          ruby scripts/update.rb "$version"
-          git diff
-          if git diff --quiet; then exit 0; fi
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m "Update ryp to $version" -- Formula/ryp.rb VERSION
-          git push origin HEAD:main

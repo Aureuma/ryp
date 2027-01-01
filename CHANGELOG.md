@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.12.0] - Unreleased
+
+### Changed
+
+- The Homebrew formula now follows a new release within about an hour.
+
 ## [v0.11.0] - 2027-01-01
 
 ryp encrypts folders without another archiver. Restoring a folder needs ryp 0.11.0 or later. Files and
