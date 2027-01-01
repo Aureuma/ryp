@@ -77,6 +77,13 @@ enum SenderAuthType {
     // REPUDIABLE = 3;  // Repudiable scheme is used: receiver can know who the sender is, but can't prove to others
 }
 
+// What the decrypted chunks contain. Readers must reject values they don't know. Older readers ignore the field and
+// output the bytes as they are.
+enum PayloadKind {
+    RAW_BYTES = 0;  // A file or a stream. Encoded as a missing field, like in files made before the field existed.
+    DIRECTORY_V1 = 1;  // Directory records, see INTERNALS.md.
+}
+
 // Part of the header data that is only accessible for the party with payload_key. We're careful to avoid information
 // via the size of this protobuf by using fixed ints and always filling sender_pk.
 message ProtectedHeader {
@@ -93,4 +100,7 @@ message ProtectedHeader {
     // proves nothing - client will need to check the actual per-chunk signatures. In other cases, this must contain
     // ephemeral_pk.
     bytes sender_pk = 2;
+
+    // Set only for directories, so the length of the encrypted header can reveal that the payload is a directory.
+    PayloadKind payload_kind = 5;
 }

@@ -77,6 +77,21 @@ jobs:
           mkdir -p "dist/$name"
           cp "target/$TARGET/release/$exe" LICENSE THIRD-PARTY-NOTICES.md README.md "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
+      - name: Encrypt and restore a folder with the packaged program
+        run: |
+          mkdir smoke
+          tar -C smoke -xzf dist/*.tar.gz
+          cd smoke
+          ryp=$(echo "$PWD"/ryp_*)/ryp
+          mkdir -p Folder/Empty Folder/Sub
+          printf abc > Folder/.hidden
+          : > Folder/Sub/empty
+          head -c 3000000 /dev/urandom > "Folder/Sub/two words.dat"
+          echo 'smoke test' > password
+          "$ryp" --password-file password Folder
+          "$ryp" --verify --password-file password Folder.ryp
+          "$ryp" -d --password-file password -o Restored Folder.ryp
+          diff -r Folder Restored
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.platform }}

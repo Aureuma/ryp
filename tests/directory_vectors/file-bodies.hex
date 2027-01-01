@@ -1,0 +1,10 @@
+# Bodies that look like records are only data.
+52 59 50 44 01
+# FILE "a" 3, body 00 03 00
+02 0100 61 0300000000000000 000300
+# FILE "b" 6, body is the empty root
+02 0100 62 0600000000000000 525950440100
+# FILE "c" 1, body is a line feed
+02 0100 63 0100000000000000 0a
+# END
+00

@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/Aureuma/ryp/actions/workflows/ci.yml/badge.svg)](https://github.com/Aureuma/ryp/actions/workflows/ci.yml)
 
-**ryp** is a command-line tool that encrypts files and streams with passwords,
+**ryp** is a command-line tool that encrypts files, folders and streams with passwords,
 key pairs, or combinations of them such as any two of three passwords.
 
 - Works offline, as a single binary, on macOS, Linux and Windows.
@@ -64,8 +64,8 @@ Keypair 1/1:
     Public key file: recipient-key.pub
     Private key file: recipient-key
 
-$ tar c . | xz | ryp --public-key recipient-key.pub > archive.tar.xz.ryp
-$ ryp -d --private-key recipient-key < archive.tar.xz.ryp | xz -d | tar x
+$ ryp --public-key recipient-key.pub plan.txt
+$ ryp -d --private-key recipient-key plan.txt.ryp
 ```
 
 Require any two of three passwords:
@@ -81,6 +81,36 @@ Group keys. This file opens with the master password alone, or with both of the 
 $ ryp --password-named master -\( -a --password-named alice --password-named bob -\) plan.txt
 ```
 
+### Folders
+
+A folder works like a file and becomes one encrypted file. Check it, then restore it:
+
+```console
+$ ryp Photos
+$ ryp --verify Photos.ryp
+$ ryp -d Photos.ryp
+```
+
+Key pairs and all other credentials work too. `-o` chooses the name of the result:
+
+```console
+$ ryp --public-key recipient-key.pub -o Private.ryp Photos
+$ ryp -d --private-key recipient-key -o Vacation Private.ryp
+```
+
+- ryp never deletes the original folder, or the encrypted file of a folder.
+- A restore never merges with an existing folder and never replaces one, even with `-f`. If `Photos`
+  exists, ryp at a terminal restores to `Photos (restored)`. It stops with an error if that exists too, in
+  a script, and with `-q`. A name given with `-o` is never changed.
+- Only names and contents are kept, including hidden files and empty folders. Dates, permissions, owners,
+  tags and other attributes are not. A folder with a link in it is refused.
+- Close programs that write to the folder first. ryp stops if it notices a change, but it cannot freeze the
+  folder.
+- Restoring a folder needs ryp 0.11.0 or later. [Recovery](docs/directory-recovery.md) says what to do with
+  an older version.
+
+### Scripts and options
+
 Scripts can pass passwords with `--password-file`, one per line, and should choose `--keep-inputs`
 or `--discard-inputs` instead of answering the question at the end.
 
@@ -88,9 +118,11 @@ or `--discard-inputs` instead of answering the question at the end.
 |---|---|
 | `-e`, `-d`, `-g` | encrypt (default), decrypt, make key pairs |
 | `-s` | stream one input to standard output. This is the default without a file name |
+| `--verify` | check encrypted files completely, and write nothing |
+| `-o PATH` | write the result of one input to this path |
 | `-S SUFFIX` | use another file suffix than `.ryp` |
-| `-K`, `-D` | keep or delete the original files on success |
-| `-f` | turn safety checks into warnings, and overwrite existing files |
+| `-K`, `-D` | keep or delete the original files on success. `-D` is refused for folders |
+| `-f` | skip safety checks, and overwrite existing files, but never folders |
 | `--fast` | use AES-256-GCM. Needs a CPU with AES instructions, for encryption and decryption |
 | `-v`, `-q` | print more or less |
 
@@ -137,8 +169,8 @@ cryptography. The chunks are encrypted in order by a single thread, so throughpu
 one core and does not grow with the number of cores. Six chunk buffers circulate, so memory does not grow
 with the file: encrypting 1 GB took 9 MB of memory.
 
-GitHub Actions times every change and stops a release that is much slower than before. Those numbers are in
-the [benchmark history](benchmarks/HISTORY.md).
+GitHub Actions times every change on a large file in memory, and stops a release that is much slower there
+than before. Those numbers are in the [benchmark history](benchmarks/HISTORY.md).
 
 ## Development
 
@@ -150,6 +182,7 @@ The pinned Rust version installs itself through [rustup](https://rustup.rs).
 [tests/README.md](tests/README.md) says what is tested, [RELEASE.md](RELEASE.md) how a release is made,
 and [CHANGELOG.md](CHANGELOG.md) what changed. The benchmark is in [benches](benches/main.rs). Its input is
 too large for this repository, and `cargo bench -p ryp-bench -- fetch` downloads it to `target`.
+`cargo bench --bench directory` times [folders](benches/directory.rs).
 
 The code starts from rypt commit
 [`6cfe9ad1908f3563d2af954fd952c2f906cae8e8`](https://github.com/ashtuchkin/rypt/tree/6cfe9ad1908f3563d2af954fd952c2f906cae8e8)

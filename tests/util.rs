@@ -1,9 +1,11 @@
 #![allow(dead_code)]
 use anyhow::{Result, ensure};
-use std::fs::File;
-use std::io::{Seek, SeekFrom, Write};
+use std::collections::BTreeMap;
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 pub struct Prng(u64);
 
@@ -239,6 +241,242 @@ pub fn fixture_bytes(name: &str) -> Result<Vec<u8>> {
     let text = std::fs::read_to_string(&path)
         .with_context(|| format!("reading fixture {}", path.display()))?;
     hex_decode(&text)
+}
+
+/// The bytes of a file in `directory_vectors`.
+pub fn directory_vector(name: &str) -> Result<Vec<u8>> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("directory_vectors")
+        .join(format!("{name}.hex"));
+    let text =
+        fs::read_to_string(&path).with_context(|| format!("reading vector {}", path.display()))?;
+    let bytes: String = text.lines().filter(|line| !line.starts_with('#')).collect();
+    hex_decode(&bytes)
+}
+
+/// Creates a directory with the entries. Paths are relative and have '/' as separator. An entry
+/// without content is a directory. Missing parents are created.
+pub fn build_tree<N: AsRef<str>, C: AsRef<[u8]>>(
+    root: &Path,
+    entries: &[(N, Option<C>)],
+) -> Result<()> {
+    fs::create_dir_all(root)?;
+    for (path, content) in entries {
+        let path = root.join(path.as_ref());
+        match content {
+            None => fs::create_dir_all(&path)?,
+            Some(content) => {
+                fs::create_dir_all(path.parent().unwrap())?;
+                write_file(&path, content)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, PartialEq)]
+pub enum Node {
+    Directory,
+    File(Vec<u8>),
+    /// A link or a special file.
+    Other,
+}
+
+impl std::fmt::Display for Node {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Node::Directory => write!(f, "a directory"),
+            Node::File(content) => write!(f, "a file of {} bytes", content.len()),
+            Node::Other => write!(f, "neither a file nor a directory"),
+        }
+    }
+}
+
+/// Everything below a directory. The keys are relative paths with '/' as separator.
+pub type Tree = BTreeMap<String, Node>;
+
+pub fn read_tree(root: &Path) -> Result<Tree> {
+    fn add(dir: &Path, prefix: &str, tree: &mut Tree) -> Result<()> {
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let path = format!("{prefix}{}", entry.file_name().to_string_lossy());
+            let kind = entry.file_type()?;
+            let node = if kind.is_dir() {
+                add(&entry.path(), &format!("{path}/"), tree)?;
+                Node::Directory
+            } else if kind.is_file() {
+                Node::File(fs::read(entry.path())?)
+            } else {
+                Node::Other
+            };
+            tree.insert(path, node);
+        }
+        Ok(())
+    }
+    let kind = fs::symlink_metadata(root)
+        .with_context(|| format!("reading {}", root.display()))?
+        .file_type();
+    ensure!(kind.is_dir(), "{} is not a directory", root.display());
+    let mut tree = Tree::new();
+    add(root, "", &mut tree)?;
+    Ok(tree)
+}
+
+/// One line for every path that is missing, unexpected or different.
+pub fn tree_differences(actual: &Tree, expected: &Tree) -> Vec<String> {
+    let mut lines = vec![];
+    for (path, node) in expected {
+        match (actual.get(path), node) {
+            (None, node) => lines.push(format!("{path:?} is missing, expected {node}")),
+            (Some(found), node) if found == node => {}
+            (Some(Node::File(found)), Node::File(content)) => {
+                let same = found.iter().zip(content).take_while(|(a, b)| a == b);
+                lines.push(format!(
+                    "{path:?} differs at byte {}: {} bytes, expected {}",
+                    same.count(),
+                    found.len(),
+                    content.len()
+                ));
+            }
+            (Some(found), node) => lines.push(format!("{path:?} is {found}, expected {node}")),
+        }
+    }
+    for (path, node) in actual {
+        if !expected.contains_key(path) {
+            lines.push(format!("{path:?} is unexpected: {node}"));
+        }
+    }
+    lines
+}
+
+#[track_caller]
+pub fn assert_same_tree(actual: &Tree, expected: &Tree) {
+    let differences = tree_differences(actual, expected);
+    assert!(differences.is_empty(), "\n{}", differences.join("\n"));
+}
+
+/// The files and directories below a tree, as ryp counts them.
+pub fn count_tree(tree: &Tree) -> String {
+    let files = tree.values().filter(|node| matches!(node, Node::File(_)));
+    let directories = tree.values().filter(|node| **node == Node::Directory);
+    let (files, directories) = (files.count(), directories.count());
+    assert_eq!(files + directories, tree.len());
+    let plural = |count| if count == 1 { "" } else { "s" };
+    format!(
+        "{files} file{} and {directories} subfolder{}",
+        plural(files),
+        plural(directories)
+    )
+}
+
+/// `Command::output` with a time limit, so that a hang is a failure. Set stdin before.
+pub fn output_in_time(cmd: &mut Command) -> Result<Output> {
+    fn collect(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut bytes = vec![];
+            pipe.read_to_end(&mut bytes).ok();
+            bytes
+        })
+    }
+    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let stdout = collect(child.stdout.take().unwrap());
+    let stderr = collect(child.stderr.take().unwrap());
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if Instant::now() > deadline {
+            child.kill()?;
+            child.wait()?;
+            panic!("{cmd:?} hangs");
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    Ok(Output {
+        status,
+        stdout: stdout.join().unwrap(),
+        stderr: stderr.join().unwrap(),
+    })
+}
+
+/// An empty directory in which ryp runs. Keys are outside of it, so that a test can compare all of it.
+pub struct Sandbox {
+    dir: tempfile::TempDir,
+    pub work: PathBuf,
+    key: PathBuf,
+}
+
+impl Sandbox {
+    pub fn new(seed: u64) -> Result<Sandbox> {
+        let dir = tempfile::TempDir::new()?;
+        let work = dir.path().join("work");
+        fs::create_dir(&work)?;
+        let key = symmetric_key_file(dir.path(), "key", seed)?;
+        Ok(Sandbox { dir, work, key })
+    }
+
+    /// The directory of the keys.
+    pub fn keys(&self) -> &Path {
+        self.dir.path()
+    }
+
+    pub fn path(&self, name: &str) -> PathBuf {
+        self.work.join(name)
+    }
+
+    /// ryp without credentials, input and terminal.
+    pub fn command<S: AsRef<std::ffi::OsStr>>(&self, args: &[S]) -> Command {
+        let mut cmd = main_cmd(args);
+        cmd.current_dir(&self.work).stdin(Stdio::null());
+        cmd
+    }
+
+    /// `command` with a symmetric key.
+    pub fn command_with_key<S: AsRef<std::ffi::OsStr>>(&self, args: &[S]) -> Command {
+        let mut cmd = self.command(args);
+        cmd.arg("--symmetric-key").arg(&self.key);
+        cmd
+    }
+
+    /// Runs like in a script, with a symmetric key.
+    pub fn run<S: AsRef<std::ffi::OsStr>>(&self, args: &[S]) -> Result<Output> {
+        output_in_time(&mut self.command_with_key(args))
+    }
+
+    /// Runs like at a terminal, with a symmetric key. Every question that `typed` does not answer is an
+    /// error.
+    pub fn run_at_terminal<S: AsRef<std::ffi::OsStr>>(
+        &self,
+        args: &[S],
+        typed: &str,
+    ) -> Result<Output> {
+        let mut cmd = self.command_with_key(args);
+        output_in_time(cmd.stdin_buf(typed)?.tty_override(true, true, true))
+    }
+
+    /// Sorted names in the work directory.
+    pub fn names(&self) -> Result<Vec<String>> {
+        let mut names = fs::read_dir(&self.work)?
+            .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
+            .collect::<Result<Vec<_>>>()?;
+        names.sort();
+        Ok(names)
+    }
+
+    pub fn tree(&self, name: &str) -> Result<Tree> {
+        read_tree(&self.path(name))
+    }
+
+    /// Runs `action` and checks that it changes nothing in the work directory.
+    #[track_caller]
+    pub fn unchanged<T>(&self, action: impl FnOnce() -> Result<T>) -> Result<T> {
+        let before = read_tree(&self.work)?;
+        let result = action()?;
+        assert_same_tree(&read_tree(&self.work)?, &before);
+        Ok(result)
+    }
 }
 
 pub fn header_len(data: &[u8]) -> Result<usize> {

@@ -32,6 +32,9 @@ fn help_and_version_flags() -> Result<()> {
         let text = util::stdout_text(&output);
         assert!(text.starts_with("Usage: "), "{} output: {}", flag, text);
         assert!(text.contains("Commands"));
+        for option in ["--output PATH", "--verify", "Photos (restored)"] {
+            assert!(text.contains(option), "{option}: {text}");
+        }
     }
     for flag in ["-V", "--version"] {
         let output = util::main_cmd([flag]).output()?;
@@ -426,21 +429,255 @@ fn several_files_one_failing_others_succeed() -> Result<()> {
     let b = util::create_file(root, "b.txt", b"BBB")?;
     let missing = root.join("missing.txt");
 
-    let output = util::main_cmd([
-        "--symmetric-key",
-        &s(&sym),
-        "-D",
-        &s(&a),
-        &s(&missing),
-        &s(&b),
-    ])
-    .output()?;
+    let output =
+        util::main_cmd(["--symmetric-key", &s(&sym), &s(&a), &s(&missing), &s(&b)]).output()?;
     assert_clean_failure(&output);
     assert!(util::stderr_text(&output).contains("missing.txt"));
     assert!(root.join("a.txt.ryp").exists());
     assert!(root.join("b.txt.ryp").exists());
-    assert!(!a.exists());
-    assert!(!b.exists());
+    assert!(a.exists());
+    assert!(b.exists());
+    Ok(())
+}
+
+/// Runs ryp like at a terminal with nothing typed, and expects an error before the password prompt.
+fn assert_refused(dir: &Path, args: &[&str], message: &str) -> Result<()> {
+    let output = util::main_cmd(args)
+        .current_dir(dir)
+        .stdin_buf(b"")?
+        .tty_override(true, true, true)
+        .output()?;
+    assert_clean_failure(&output);
+    let stderr = util::stderr_text(&output);
+    assert!(stderr.contains(message), "{args:?}: {stderr}");
+    assert!(!stderr.contains("Enter password"), "{args:?}: {stderr}");
+    assert_eq!(util::stdout_text(&output), "", "{args:?}");
+    Ok(())
+}
+
+/// Every path below a directory with the content of its files.
+fn snapshot(dir: &Path) -> Result<Vec<(String, Vec<u8>)>> {
+    let mut entries = vec![];
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in fs::read_dir(dir)? {
+            let path = entry?.path();
+            let metadata = fs::symlink_metadata(&path)?;
+            let content = if metadata.is_file() {
+                fs::read(&path)?
+            } else {
+                vec![]
+            };
+            entries.push((s(&path), content));
+            if metadata.is_dir() {
+                pending.push(path);
+            }
+        }
+    }
+    entries.sort();
+    Ok(entries)
+}
+
+#[test]
+fn impossible_jobs_are_refused_before_the_password() -> Result<()> {
+    let dir = tempfile::TempDir::new()?;
+    let root = dir.path();
+    fs::create_dir_all(root.join("Photos/Sub"))?;
+    fs::create_dir(root.join("Other"))?;
+    fs::create_dir(root.join("Old.ryp"))?;
+    fs::create_dir(root.join("Taken"))?;
+    util::create_file(root, "Taken.ryp", b"existing archive")?;
+    util::create_file(root, "Photos/a.txt", b"inside")?;
+    util::create_file(root, "a.txt", b"plain")?;
+    util::create_file(root, "b.txt", b"plain")?;
+    util::create_file(root, "c.txt", b"plain")?;
+    util::create_file(root, "c.txt.ryp", b"encrypted")?;
+    util::create_file(root, "d.ryp", b"encrypted")?;
+    util::create_file(root, "d.rypt", b"encrypted")?;
+    util::create_file(root, "e.ryp", b"encrypted")?;
+    util::create_file(root, "e", b"in the way")?;
+    util::create_file(root, "e (restored)", b"in the way")?;
+    util::create_file(root, "..ryp", b"encrypted")?;
+    util::create_file(root, "...ryp", b"encrypted")?;
+    let before = snapshot(root)?;
+
+    let cases: &[(&[&str], &str)] = &[
+        // Options that do not fit together
+        (&["-o", "x.ryp", "a.txt", "b.txt"], "exactly one input"),
+        (&["-o", "x.ryp"], "needs a named input"),
+        (&["-o", "x.ryp", "-"], "needs a named input"),
+        (&["-o", "x.ryp", "-s", "a.txt"], "needs a named input"),
+        (&["--verify", "-o", "x", "d.ryp"], "with --verify"),
+        (&["-g", "-o", "x", "key"], "with --gen-keypair"),
+        (&["--verify", "-D", "d.ryp"], "with --verify"),
+        (&["-K", "-D", "a.txt"], "Can't have both"),
+        // Values of -o and -S
+        (&["-o", "x", "a.txt"], "must end with '.ryp'"),
+        (&["-o", "x.rypt", "Photos"], "must end with '.ryp'"),
+        (
+            &["-S", "lock", "-o", "x.ryp", "Photos"],
+            "must end with '.lock'",
+        ),
+        (
+            &["-o", "missing/x.ryp", "a.txt"],
+            "'missing' does not exist",
+        ),
+        (
+            &["-d", "-o", "missing/x", "d.ryp"],
+            "'missing' does not exist",
+        ),
+        (&["-d", "-o", "..", "d.ryp"], "not a name"),
+        (&["-d", "-o", "-", "d.ryp"], "needs a name"),
+        (&["-S", "a/b", "a.txt"], "can't be used in a file name"),
+        (&["-S", "a:b", "Photos"], "can't be used in a file name"),
+        // Folders
+        (&["/"], "root of a filesystem"),
+        (&["-f", "/"], "root of a filesystem"),
+        (
+            &["-d", "Photos/"],
+            "Select the encrypted file instead, for example 'Photos.ryp'",
+        ),
+        (&["--verify", "Photos"], "Select the encrypted file instead"),
+        (&["-s", "Photos"], "named archive"),
+        (&["-d", "-s", "Photos"], "Select the encrypted file instead"),
+        (&["Old.ryp/"], "Folder already has encrypted extension"),
+        (&["-D", "Photos"], "never deletes folders"),
+        (&["-D", "-f", "a.txt", "Photos"], "never deletes folders"),
+        // Inputs
+        (&["missing"], "Error opening 'missing'"),
+        (&["-s", "missing"], "Error opening 'missing'"),
+        (&["--verify", "missing.ryp"], "Error opening 'missing.ryp'"),
+        (&["-d", "a.txt"], "doesn't have an encrypted extension"),
+        (&["-d", "-f", "..ryp"], "not a file name"),
+        (&["-d", "-f", "...ryp"], "not a file name"),
+        (&["missing", "c.txt.ryp"], "already has encrypted extension"),
+        (&["-D", "a.txt", "missing"], "Nothing was done"),
+        (&["-d", "-D", "d.ryp", "a.txt"], "Nothing was done"),
+        // Outputs
+        (&["c.txt"], "Error creating 'c.txt.ryp'"),
+        (&["Taken"], "Error creating 'Taken.ryp'"),
+        (&["-f", "Taken/"], "Error creating 'Taken.ryp'"),
+        (
+            &["-f", "-o", "Old.ryp", "a.txt"],
+            "Error creating 'Old.ryp'",
+        ),
+        (&["-d", "-o", "a.txt", "d.ryp"], "Error creating 'a.txt'"),
+        (
+            &["-d", "-f", "-o", "Photos", "d.ryp"],
+            "Error creating 'Photos'",
+        ),
+        (&["-d", "-q", "e.ryp"], "Error creating 'e'"),
+        (&["-d", "e.ryp"], "ryp -d -o \"e 2\" \"e.ryp\""),
+        // Inputs and outputs that touch each other
+        (
+            &["-o", "Photos/x.ryp", "Photos"],
+            "inside the folder 'Photos'",
+        ),
+        (
+            &["-o", "Photos/Sub/x.ryp", "Photos/"],
+            "inside the folder 'Photos'",
+        ),
+        (&["Photos", "Photos/Sub"], "is also an input"),
+        (&["Photos/a.txt", "Photos"], "is also an input"),
+        (&["a.txt", "./a.txt"], "have the same output"),
+        (
+            &["Photos", "Photos/", "Photos/Sub/.."],
+            "have the same output",
+        ),
+        (&["-d", "d.ryp", "d.rypt"], "have the same output"),
+        (&["-f", "c.txt", "c.txt.ryp"], "also an input"),
+        (&["-d", "-f", "-o", "d.ryp", "d.ryp"], "the input itself"),
+    ];
+    for (args, message) in cases {
+        assert_refused(root, args, message)?;
+    }
+    assert_eq!(snapshot(root)?, before);
+    Ok(())
+}
+
+#[test]
+fn current_directory_uses_its_real_name() -> Result<()> {
+    let dir = tempfile::TempDir::new()?;
+    let root = dir.path();
+    fs::create_dir_all(root.join("my.project/Sub"))?;
+    util::create_file(root, "my.project.ryp", b"in the way")?;
+    let expected = "my.project.ryp': This name is already in use";
+    assert_refused(&root.join("my.project"), &["."], expected)?;
+    assert_refused(&root.join("my.project"), &["./"], expected)?;
+    assert_refused(&root.join("my.project/Sub"), &[".."], expected)?;
+    assert_refused(root, &["my.project/"], expected)?;
+    assert_refused(root, &["my.project/Sub/../."], expected)?;
+    Ok(())
+}
+
+#[test]
+fn discard_with_an_unusable_input_changes_nothing() -> Result<()> {
+    let dir = tempfile::TempDir::new()?;
+    let root = dir.path();
+    let sym = util::symmetric_key_file(root, "sym", 392)?;
+    let a = util::create_file(root, "a.txt", b"AAA")?;
+    fs::create_dir(root.join("Photos"))?;
+    let before = snapshot(root)?;
+
+    for bad in ["missing.txt", "old.ryp", "Photos"] {
+        for force in [&[][..], &["-f"]] {
+            let output = util::main_cmd(["--symmetric-key", &s(&sym), "-D", &s(&a)])
+                .arg(root.join(bad))
+                .args(force)
+                .output()?;
+            assert_clean_failure(&output);
+            assert!(util::stderr_text(&output).contains(bad));
+            assert_eq!(snapshot(root)?, before);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_bad_folder_does_not_stop_the_other_inputs() -> Result<()> {
+    let dir = tempfile::TempDir::new()?;
+    let root = dir.path();
+    let sym = util::symmetric_key_file(root, "sym", 393)?;
+    let a = util::create_file(root, "a.txt", b"AAA")?;
+    let taken = root.join("Photos");
+    fs::create_dir(&taken)?;
+    util::create_file(root, "Photos.ryp", b"in the way")?;
+
+    let output = util::main_cmd(["--symmetric-key", &s(&sym), &s(&taken), &s(&a)]).output()?;
+    assert_clean_failure(&output);
+    assert!(util::stderr_text(&output).contains("Photos.ryp': This name is already in use"));
+    assert!(root.join("a.txt.ryp").exists());
+    assert_eq!(fs::read(root.join("Photos.ryp"))?, b"in the way");
+    Ok(())
+}
+
+#[test]
+fn explicit_output_for_files() -> Result<()> {
+    let dir = tempfile::TempDir::new()?;
+    let root = dir.path();
+    let sym = util::symmetric_key_file(root, "sym", 394)?;
+    let input = util::create_file(root, "data.txt", b"explicit")?;
+    let enc = root.join("Private.ryp");
+    let output =
+        util::main_cmd(["--symmetric-key", &s(&sym), "-o", &s(&enc), &s(&input)]).output()?;
+    assert_success(&output);
+    assert!(!root.join("data.txt.ryp").exists());
+
+    // The input of a decryption can have any name if the output is given.
+    let renamed = root.join("Private.backup");
+    fs::rename(&enc, &renamed)?;
+    let result = root.join("result");
+    let output = util::main_cmd([
+        "-d",
+        "--symmetric-key",
+        &s(&sym),
+        "--output",
+        &s(&result),
+        &s(&renamed),
+    ])
+    .output()?;
+    assert_success(&output);
+    assert_eq!(fs::read(&result)?, b"explicit");
     Ok(())
 }
 

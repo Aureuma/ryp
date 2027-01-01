@@ -1,0 +1,17 @@
+# Prefix.
+52 59 50 44 01
+# ENTER "a", LEAVE
+01 0100 61
+03
+# ENTER "b"
+01 0100 62
+# ENTER "c", LEAVE
+01 0100 63
+03
+# ENTER "d", LEAVE
+01 0100 64
+03
+# LEAVE "b"
+03
+# END
+00

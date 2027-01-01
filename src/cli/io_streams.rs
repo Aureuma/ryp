@@ -1,25 +1,43 @@
-use std::ffi::OsString;
+use std::ffi::OsStr;
+use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, ensure};
+use anyhow::{Context, bail, ensure};
 use getopts::Matches;
 
 use crate::cli::{CryptDirection, DEFAULT_FILE_SUFFIX, LEGACY_FILE_SUFFIX};
-use crate::io_streams::{InputOutputStream, InputStream, OutputStream};
+use crate::commands::plan::{self, PlanOptions};
+use crate::commands::{Destination, Job, Source};
+use crate::io_streams::{InputStream, OutputStream};
+use crate::tree::name::printable;
 use crate::{ReaderFactory, WriterFactory};
 
 pub(super) fn get_input_output_streams(
     matches: &Matches,
-    crypt_direction: CryptDirection,
+    direction: CryptDirection,
     force: bool,
+    interactive: bool,
     open_stdin: ReaderFactory,
     open_stdout: WriterFactory,
-) -> anyhow::Result<Vec<InputOutputStream>> {
-    if let Some(suffix) = matches.opt_str("S") {
-        let suffix = suffix.strip_prefix('.').unwrap_or(&suffix);
-        ensure!(!suffix.is_empty(), "suffix can't be empty");
-    }
+) -> anyhow::Result<Vec<Job>> {
+    let suffixes = Suffixes::new(matches.opt_str("S"))?;
+    let output = matches.opt_str("o").map(PathBuf::from);
     let stream_mode = matches.opt_present("s") || matches.free.is_empty() || matches.free == ["-"];
+
+    if output.is_some() {
+        ensure!(
+            direction != CryptDirection::Verify,
+            "--output (-o) can't be used with --verify, which writes nothing."
+        );
+        ensure!(
+            !stream_mode,
+            "--output (-o) needs a named input. Streaming mode writes to standard output."
+        );
+        ensure!(
+            matches.free.len() == 1,
+            "--output (-o) works with exactly one input."
+        );
+    }
 
     if stream_mode {
         ensure!(
@@ -31,12 +49,23 @@ pub(super) fn get_input_output_streams(
             // NOTE: In theory, `path` could point to stdin (e.g. '/dev/stdin'), in which case
             // ideally we need to replicate the logic above that checks that we don't print binary
             // data to TTY. In practice, though, we ignore this case as it's hard to do correctly.
-            Some(path) => InputStream::FileStream { path: path.into() },
+            Some(path) => {
+                let path = PathBuf::from(path);
+                check_stream_input(&path, direction, &suffixes)?;
+                InputStream::FileStream { path }
+            }
+        };
+        let destination = match direction {
+            CryptDirection::Verify => Destination::Nothing,
+            CryptDirection::Encrypt | CryptDirection::Decrypt => {
+                Destination::Stdout(OutputStream::Stdout { open_stdout })
+            }
         };
 
-        let output = Ok(OutputStream::Stdout { open_stdout });
-
-        Ok(vec![InputOutputStream { input, output }])
+        Ok(vec![Job {
+            source: Source::Bytes(input),
+            destination: Ok(destination),
+        }])
     } else {
         // Regular "file" mode.
         if matches.free.iter().any(|s| s.trim() == "-") {
@@ -45,65 +74,229 @@ pub(super) fn get_input_output_streams(
             );
         }
 
-        let extensions = get_encrypted_file_extensions(matches);
+        Ok(plan::plan_named_inputs(
+            &matches.free,
+            &PlanOptions {
+                direction,
+                suffixes: &suffixes,
+                output: output.as_deref(),
+                force,
+                interactive,
+            },
+        ))
+    }
+}
 
-        let io_streams: Vec<InputOutputStream> = matches
-            .free
+fn check_stream_input(
+    path: &Path,
+    direction: CryptDirection,
+    suffixes: &Suffixes,
+) -> anyhow::Result<()> {
+    let metadata = fs::metadata(path)
+        .with_context(|| format!("Error opening '{}'", printable(path.as_os_str())))?;
+    if metadata.is_dir() {
+        if direction != CryptDirection::Encrypt {
+            return Err(plan::not_an_encrypted_file(path, suffixes));
+        }
+        bail!(
+            "{}: Streaming mode (-s) does not support folders. Leave out -s to encrypt the folder to a named archive.",
+            printable(path.as_os_str())
+        );
+    }
+    Ok(())
+}
+
+/// Names of encrypted files. The suffixes have no leading '.'. New files get the first one.
+pub(crate) struct Suffixes(Vec<String>);
+
+impl Suffixes {
+    /// `custom` is the value of `--suffix`. It replaces the default suffixes.
+    pub fn new(custom: Option<String>) -> anyhow::Result<Suffixes> {
+        let Some(custom) = custom else {
+            return Ok(Suffixes(vec![
+                DEFAULT_FILE_SUFFIX.into(),
+                LEGACY_FILE_SUFFIX.into(),
+            ]));
+        };
+        let suffix = custom.strip_prefix('.').unwrap_or(&custom);
+        ensure!(!suffix.is_empty(), "suffix can't be empty");
+        // The same rules as `tree::name::check`, for the end of a name.
+        ensure!(
+            !suffix.contains(|c: char| c.is_control() || r#"/\<>:"|?*"#.contains(c))
+                && !suffix.ends_with(['.', ' ']),
+            "suffix '{}' can't be used in a file name",
+            printable(suffix.as_ref())
+        );
+        Ok(Suffixes(vec![suffix.into()]))
+    }
+
+    /// The name without its suffix, or `None` if it does not look encrypted.
+    fn strip<'a>(name: &'a str, suffixes: &[String]) -> Option<&'a str> {
+        suffixes
             .iter()
-            .map(|input_path| {
-                let input_path = PathBuf::from(input_path);
-                let output_path = match crypt_direction {
-                    CryptDirection::Encrypt => add_extension(&input_path, &extensions, force),
-                    CryptDirection::Decrypt => remove_extension(&input_path, &extensions),
-                };
-                InputOutputStream {
-                    input: InputStream::File { path: input_path },
-                    output: output_path.map(|path| OutputStream::File {
-                        path,
-                        private: false,
-                    }),
-                }
-            })
-            .collect();
+            .find_map(|suffix| name.strip_suffix(suffix.as_str())?.strip_suffix('.'))
+            .filter(|stem| !stem.is_empty())
+    }
 
-        Ok(io_streams)
+    pub fn looks_encrypted(&self, path: &Path) -> bool {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        Self::strip(&name, &self.0).is_some()
+    }
+
+    /// Adds the active suffix. The path has no trailing separator.
+    pub fn encrypted_path(&self, path: &Path) -> PathBuf {
+        let mut path = path.as_os_str().to_os_string();
+        path.push(".");
+        path.push(&self.0[0]);
+        path.into()
+    }
+
+    pub fn decrypted_path(&self, path: &Path) -> anyhow::Result<PathBuf> {
+        // --force can't override this check because it's not clear how to adjust the file name.
+        let stem = path
+            .file_name()
+            .and_then(OsStr::to_str)
+            .and_then(|name| Self::strip(name, &self.0))
+            .with_context(|| {
+                format!(
+                    "{}: File doesn't have an encrypted extension, skipping. Did you mean to encrypt (-e) this file? Use --output (-o) or streaming mode (-s) to override.",
+                    printable(path.as_os_str())
+                )
+            })?;
+        sibling(path, stem).with_context(|| {
+            format!(
+                "{}: Without its suffix this is not a file name. Choose the output with --output (-o).",
+                printable(path.as_os_str())
+            )
+        })
+    }
+
+    /// Checks that decryption without options can reverse the name given with `--output`.
+    pub fn check_encrypted_path(&self, path: &Path) -> anyhow::Result<()> {
+        ensure!(
+            path.file_name()
+                .and_then(OsStr::to_str)
+                .and_then(|name| Self::strip(name, &self.0[..1]))
+                .is_some_and(|stem| sibling(path, stem).is_some()),
+            "--output (-o): The name '{}' must end with '.{}' and have a name before it.",
+            printable(path.as_os_str()),
+            self.0[0]
+        );
+        Ok(())
     }
 }
 
-// File extensions (without the leading '.') recognized as encrypted. New files get the first one.
-fn get_encrypted_file_extensions(matches: &Matches) -> Vec<OsString> {
-    match matches.opt_str("S") {
-        Some(suffix) => vec![suffix.strip_prefix('.').unwrap_or(&suffix).into()],
-        None => vec![DEFAULT_FILE_SUFFIX.into(), LEGACY_FILE_SUFFIX.into()],
-    }
+/// Another name in the same directory. `None` if the name leads elsewhere, like `..` or a drive.
+fn sibling(path: &Path, name: &str) -> Option<PathBuf> {
+    let sibling = path.with_file_name(name);
+    (sibling.file_name() == Some(name.as_ref())).then_some(sibling)
 }
 
-fn add_extension(
-    input_path: &Path,
-    extensions: &[OsString],
-    force: bool,
-) -> anyhow::Result<PathBuf> {
-    let mut new_ext = input_path.extension().unwrap_or_default().to_os_string();
-    ensure!(
-        force || !extensions.contains(&new_ext),
-        "{}: File already has encrypted extension, skipping. Did you mean to decrypt (-d) this file? Use streaming mode (-s) or force (-f) to override.",
-        input_path.to_string_lossy()
-    );
-    if !new_ext.is_empty() {
-        new_ext.push(".");
-    }
-    new_ext.push(&extensions[0]);
-    Ok(input_path.with_extension(new_ext))
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn remove_extension(input_path: &Path, extensions: &[OsString]) -> anyhow::Result<PathBuf> {
-    // --force can't override this check because it's not clear how to adjust the file name.
-    ensure!(
-        input_path
-            .extension()
-            .is_some_and(|ext| extensions.iter().any(|e| e == ext)),
-        "{}: File doesn't have an encrypted extension, skipping. Did you mean to encrypt (-e) this file? Use streaming mode (-s) to override.",
-        input_path.to_string_lossy()
-    );
-    Ok(input_path.with_extension(""))
+    fn custom(suffix: &str) -> anyhow::Result<Suffixes> {
+        Suffixes::new(Some(suffix.into()))
+    }
+
+    #[test]
+    fn encrypted_names() -> anyhow::Result<()> {
+        let default = Suffixes::new(None)?;
+        for (input, output) in [
+            ("notes.txt", "notes.txt.ryp"),
+            ("a/Photos", "a/Photos.ryp"),
+            ("my.project", "my.project.ryp"),
+            (".git", ".git.ryp"),
+            (".ryp", ".ryp.ryp"),
+            ("ends.", "ends..ryp"),
+        ] {
+            let encrypted = default.encrypted_path(input.as_ref());
+            assert_eq!(encrypted, Path::new(output));
+            assert_eq!(default.decrypted_path(&encrypted)?, Path::new(input));
+        }
+        assert_eq!(
+            custom(".lock")?.encrypted_path("Photos".as_ref()),
+            Path::new("Photos.lock")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn decrypted_names() -> anyhow::Result<()> {
+        let default = Suffixes::new(None)?;
+        for (input, output) in [
+            ("notes.txt.ryp", "notes.txt"),
+            ("dir/old.rypt", "dir/old"),
+            ("a.ryp.ryp", "a.ryp"),
+            ("...a.ryp", "...a"),
+        ] {
+            assert_eq!(
+                default.decrypted_path(input.as_ref())?,
+                Path::new(output),
+                "{input}"
+            );
+        }
+        for input in [
+            "..ryp",
+            "...ryp",
+            "dir/..ryp",
+            "dir/...ryp",
+            ".ryp",
+            "dir/.ryp",
+            "ryp",
+            "a.txt",
+            "a.RYP",
+        ] {
+            assert!(default.decrypted_path(input.as_ref()).is_err(), "{input}");
+        }
+
+        let tar = custom("tar.enc")?;
+        assert_eq!(tar.decrypted_path("x.tar.enc".as_ref())?, Path::new("x"));
+        assert!(tar.decrypted_path("x.enc".as_ref()).is_err());
+        assert!(tar.decrypted_path("x.ryp".as_ref()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn encrypted_looking_names() -> anyhow::Result<()> {
+        let default = Suffixes::new(None)?;
+        for (name, expected) in [
+            ("a.ryp", true),
+            ("dir/a.rypt", true),
+            (".ryp", false),
+            ("a.ryp.txt", false),
+            ("aryp", false),
+        ] {
+            assert_eq!(default.looks_encrypted(name.as_ref()), expected, "{name}");
+        }
+        assert!(!custom("lock")?.looks_encrypted("a.ryp".as_ref()));
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_suffixes() {
+        for suffix in [
+            "", ".", "..", "a/b", "/", "a\\b", "a:b", "a*", "a?", "a|b", "<a>", "\"", "a\nb",
+            "a\0", "a ", "a.",
+        ] {
+            assert!(custom(suffix).is_err(), "{suffix:?}");
+        }
+    }
+
+    #[test]
+    fn explicit_encrypted_names() -> anyhow::Result<()> {
+        let default = Suffixes::new(None)?;
+        for name in ["Private.ryp", "dir/a.b.ryp"] {
+            default.check_encrypted_path(name.as_ref())?;
+        }
+        // The default suffix is the only active one.
+        for name in ["Private", "Private.rypt", ".ryp", "..ryp", "dir/...ryp"] {
+            assert!(
+                default.check_encrypted_path(name.as_ref()).is_err(),
+                "{name}"
+            );
+        }
+        Ok(())
+    }
 }

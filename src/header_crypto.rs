@@ -14,9 +14,9 @@ use crate::crypto::{
 };
 use crate::header_io::{FILE_ALIGNMENT, MAX_HEADER_LEN};
 use crate::proto::ryp::{
-    CompositeKey, EncryptedKeyParts, LibsodiumCryptoFamily, ProtectedHeader, RypFileHeader,
-    SenderAuthType, encrypted_key_parts::KeyData, libsodium_crypto_family::AeadAlgorithm,
-    ryp_file_header::CryptoFamily,
+    CompositeKey, EncryptedKeyParts, LibsodiumCryptoFamily, PayloadKind, ProtectedHeader,
+    RypFileHeader, SenderAuthType, encrypted_key_parts::KeyData,
+    libsodium_crypto_family::AeadAlgorithm, ryp_file_header::CryptoFamily,
 };
 use crate::shamir::{self, SecretShareError};
 use crate::stream_crypto::CryptoSystemAEADCodec;
@@ -235,8 +235,15 @@ fn check_chunk_size(chunk_size: usize) -> anyhow::Result<()> {
     Ok(())
 }
 
+pub struct DecryptedHeader {
+    pub codec: Box<dyn StreamConverter>,
+    pub chunk_size: usize,
+    pub payload_kind: PayloadKind,
+}
+
 pub fn encrypt_header(
     opts: &EncryptOptions,
+    payload_kind: PayloadKind,
 ) -> anyhow::Result<(Vec<u8>, Box<dyn StreamConverter>, usize)> {
     let crypto_family = cryptofamily_from_opts(opts);
     let cryptosys = cryptosys_from_proto(&crypto_family)?;
@@ -259,6 +266,7 @@ pub fn encrypt_header(
         plaintext_chunk_size: chunk_size as u64,
         sender_auth_type: SenderAuthType::Anonymous.into(),
         sender_pk: ephemeral_pk.to_vec(),
+        payload_kind: payload_kind.into(),
     };
 
     let protected_header = cryptosys.aead_encrypt_easy(
@@ -451,7 +459,7 @@ fn decrypt_composite_key<'a>(
 pub fn decrypt_header(
     serialized_header: &[u8],
     opts: &DecryptOptions,
-) -> anyhow::Result<(Box<dyn StreamConverter>, usize)> {
+) -> anyhow::Result<DecryptedHeader> {
     // Deserialize header protobuf. We trust `prost` library to do it in a secure fashion.
     let header =
         RypFileHeader::decode(serialized_header).context("Error deserializing header protobuf")?;
@@ -514,6 +522,10 @@ pub fn decrypt_header(
         }
     }
 
+    // The generated accessor would turn an unknown value into RAW_BYTES, so check the number itself.
+    let payload_kind = PayloadKind::try_from(protected_header.payload_kind)
+        .map_err(|_| anyhow::anyhow!("Unknown payload type. Upgrade ryp?"))?;
+
     // Finally, precompute header hash and create streaming decoder using payload key.
     let header_hash = cryptosys.hash(serialized_header);
     let codec = Box::new(CryptoSystemAEADCodec::new(
@@ -523,7 +535,11 @@ pub fn decrypt_header(
         false,
     ));
 
-    Ok((codec, chunk_size))
+    Ok(DecryptedHeader {
+        codec,
+        chunk_size,
+        payload_kind,
+    })
 }
 
 #[cfg(test)]

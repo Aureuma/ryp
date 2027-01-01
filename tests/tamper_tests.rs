@@ -396,6 +396,10 @@ fn parse_fields(data: &[u8]) -> Result<Vec<Field>> {
             0 => {
                 read_varint(data, &mut pos)?;
             }
+            1 => {
+                ensure!(pos + 8 <= data.len(), "truncated fixed64");
+                pos += 8;
+            }
             2 => {
                 let len = read_varint(data, &mut pos)? as usize;
                 ensure!(pos + len <= data.len(), "length-delim overruns field");
@@ -575,5 +579,291 @@ fn malformed_header_never_panics() -> Result<()> {
         assert_clean_failure(&output);
         let _ = i;
     }
+    Ok(())
+}
+
+fn bytes_field(message: &[u8], num: u64) -> Result<Vec<u8>> {
+    let fields = parse_fields(message)?;
+    let field = fields.iter().find(|field| field.num == num);
+    field_value(&field.with_context(|| format!("no field {num}"))?.raw, true)
+}
+
+fn open_box(ciphertext: &[u8], nonce: &[u8; 12], key: &[u8; 32]) -> Result<Vec<u8>> {
+    ensure!(ciphertext.len() >= 16, "too short");
+    let mut plaintext = vec![0; ciphertext.len() - 16];
+    // SAFETY: the pointers and lengths describe the slices, and the plaintext has room for the result.
+    let result = unsafe {
+        libsodium_sys::crypto_aead_chacha20poly1305_ietf_decrypt(
+            plaintext.as_mut_ptr(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            ciphertext.as_ptr(),
+            ciphertext.len() as u64,
+            std::ptr::null(),
+            0,
+            nonce.as_ptr(),
+            key.as_ptr(),
+        )
+    };
+    ensure!(result == 0, "this key does not open the header");
+    Ok(plaintext)
+}
+
+/// Length of a full encrypted chunk. It differs from file to file and is only in the encrypted header.
+fn chunk_len(ciphertext: &[u8], symmetric_key: &[u8]) -> Result<usize> {
+    let header = &ciphertext[8..8 + util::header_len(ciphertext)?];
+    let message = [&bytes_field(header, 6)?, symmetric_key].concat();
+    let context = b"rypt symmetric secret\0\0\0\0\0\0\0\0\0\0\0";
+    let mut key = [0; 32];
+    // SAFETY: both keys have the 32 bytes that the function needs.
+    unsafe {
+        ensure!(libsodium_sys::sodium_init() != -1, "no libsodium");
+        libsodium_sys::crypto_auth(
+            key.as_mut_ptr(),
+            message.as_ptr(),
+            message.len() as u64,
+            context.as_ptr(),
+        );
+    }
+    let part = bytes_field(&bytes_field(header, 7)?, 2)?;
+    let payload_key = open_box(&bytes_field(&part, 2)?, b"ryptrecp\0\0\0\0", &key)?;
+    let payload_key = payload_key[..].try_into()?;
+    let protected = open_box(&bytes_field(header, 8)?, b"rypt enc hdr", &payload_key)?;
+    let fields = parse_fields(&protected)?;
+    let size = fields.iter().find(|field| field.num == 4);
+    let size = field_value(&size.context("no chunk size")?.raw, false)?;
+    Ok(u64::from_le_bytes(size[..].try_into()?) as usize + 16)
+}
+
+/// An encrypted directory, and a directory to restore changed copies of it.
+struct EncryptedTree {
+    dir: tempfile::TempDir,
+    credential: [String; 2],
+    ciphertext: Vec<u8>,
+}
+
+impl EncryptedTree {
+    fn new(credential: [&str; 2], secret: &str, large: usize) -> Result<Self> {
+        let dir = tempfile::TempDir::new()?;
+        let source = dir.path().join("source/Photos");
+        fs::create_dir_all(source.join("sub"))?;
+        fs::create_dir(dir.path().join("work"))?;
+        fs::write(source.join("a.txt"), "first")?;
+        fs::write(source.join("large"), Prng::new(701).bytes(large))?;
+        fs::write(source.join("sub/z.txt"), "last")?;
+        let [option, name] = credential;
+        let secret = util::create_file(dir.path(), name, secret)?;
+        let credential = [option.to_string(), s(&secret)];
+        let output = util::main_cmd(&credential).arg(&source).output()?;
+        assert_success(&output);
+        let ciphertext = fs::read(dir.path().join("source/Photos.ryp"))?;
+        Ok(EncryptedTree {
+            dir,
+            credential,
+            ciphertext,
+        })
+    }
+
+    fn with_key(large: usize) -> Result<Self> {
+        Self::new(
+            ["--symmetric-key", "key"],
+            &util::hex_encode([9; 32]),
+            large,
+        )
+    }
+
+    fn work(&self) -> PathBuf {
+        self.dir.path().join("work")
+    }
+
+    /// Neither a restore nor a verification accepts the data, and nothing but the archive is there
+    /// afterwards.
+    fn assert_refused(&self, data: &[u8], case: &str) -> Result<()> {
+        let archive = self.work().join("Photos.ryp");
+        fs::write(&archive, data)?;
+        for mode in ["-d", "--verify"] {
+            let output = util::main_cmd([mode])
+                .args(&self.credential)
+                .arg(&archive)
+                .output()?;
+            assert!(!output.status.success(), "{case}: {mode} accepted it");
+            assert_clean_failure(&output);
+            assert!(!output.stderr.is_empty(), "{case}: {mode} is silent");
+            assert_eq!(names(&self.work())?, ["Photos.ryp"], "{case}: {mode}");
+            assert!(fs::read(&archive)? == data, "{case}: {mode}");
+        }
+        Ok(())
+    }
+}
+
+fn names(dir: &Path) -> Result<Vec<String>> {
+    let mut names = fs::read_dir(dir)?
+        .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
+        .collect::<Result<Vec<_>>>()?;
+    names.sort();
+    Ok(names)
+}
+
+#[test]
+fn directory_with_wrong_password_is_refused() -> Result<()> {
+    let mut tree = EncryptedTree::new(["--password-file", "password"], "correct", 100)?;
+    let wrong = util::password_file(tree.dir.path(), "wrong", "incorrect")?;
+    tree.credential[1] = s(&wrong);
+    tree.assert_refused(&tree.ciphertext, "wrong password")?;
+
+    // Whatever has the name of the target stays, also with --force.
+    let target = tree.work().join("Photos");
+    for is_folder in [false, true] {
+        let old = if is_folder {
+            fs::remove_file(&target)?;
+            fs::create_dir(&target)?;
+            target.join("old")
+        } else {
+            target.clone()
+        };
+        fs::write(&old, "old content")?;
+        for force in [&[][..], &["-f"]] {
+            let output = util::main_cmd(["-d"])
+                .args(force)
+                .args(&tree.credential)
+                .arg(tree.work().join("Photos.ryp"))
+                .output()?;
+            assert_clean_failure(&output);
+            assert_eq!(names(&tree.work())?, ["Photos", "Photos.ryp"]);
+            assert_eq!(fs::read(&old)?, b"old content");
+            assert!(!is_folder || names(&target)? == ["old"]);
+        }
+    }
+    Ok(())
+}
+
+/// A single changed bit anywhere: signature, length, open header, protected header, padding, records,
+/// authentication code.
+#[test]
+fn directory_with_any_changed_byte_is_refused() -> Result<()> {
+    let tree = EncryptedTree::with_key(100)?;
+    let data = &tree.ciphertext;
+    ensure!(data.len() < 1000, "the test takes too long");
+    for offset in 0..data.len() {
+        let mut changed = data.clone();
+        changed[offset] ^= 1 << (offset % 8);
+        tree.assert_refused(&changed, &format!("byte {offset}"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn directory_with_missing_moved_or_added_chunks_is_refused() -> Result<()> {
+    let tree = EncryptedTree::with_key(2_500_000)?;
+    let data = &tree.ciphertext;
+    let (header, body) = data.split_at(util::header_end(data)?);
+    let chunks: Vec<&[u8]> = body.chunks(chunk_len(data, &[9; 32])?).collect();
+    let [first, second, last] = chunks[..] else {
+        panic!("{} chunks", chunks.len());
+    };
+    assert_eq!(first.len(), second.len());
+    assert!(last.len() < first.len());
+
+    for (case, parts) in [
+        ("no chunk", vec![]),
+        ("one chunk", vec![first]),
+        ("no last chunk", vec![first, second]),
+        ("no first chunk", vec![second, last]),
+        ("no middle chunk", vec![first, last]),
+        (
+            "empty last chunk",
+            vec![first, second, &last[last.len() - 16..]],
+        ),
+        (
+            "half of the last chunk",
+            vec![first, second, &last[..last.len() / 2]],
+        ),
+        (
+            "one byte less",
+            vec![first, second, &last[..last.len() - 1]],
+        ),
+        ("swapped", vec![second, first, last]),
+        ("repeated", vec![first, second, second, last]),
+        ("last chunk twice", vec![first, second, last, last]),
+        ("one byte more", vec![first, second, last, b"\0"]),
+        ("more bytes", vec![first, second, last, &[0; 1000]]),
+        ("a second archive", vec![first, second, last, data]),
+    ] {
+        tree.assert_refused(&[header, &parts.concat()].concat(), case)?;
+    }
+
+    // The parts are right: together they are the archive.
+    let archive = tree.work().join("Photos.ryp");
+    fs::write(&archive, [header, first, second, last].concat())?;
+    let output = util::main_cmd(["-d"])
+        .args(&tree.credential)
+        .arg(&archive)
+        .output()?;
+    assert_success(&output);
+    Ok(())
+}
+
+/// `--force` replaces the old file only after the new one is complete.
+#[test]
+fn failed_force_keeps_the_old_file() -> Result<()> {
+    let small = Small::new(711, 2_500_000)?;
+    let work = small.root.join("work");
+    fs::create_dir(&work)?;
+    let archive = work.join("x.ryp");
+    let target = work.join("x");
+    fs::write(&target, "old content")?;
+    let wrong = util::symmetric_key_file(&small.root, "wrong", 712)?;
+    let data = &small.ciphertext;
+    let last = data.len() - 1;
+    let mut changed_end = data.clone();
+    changed_end[last] ^= 1;
+    let mut changed_header = data.clone();
+    changed_header[util::header_end(data)? - 9] ^= 1;
+
+    #[cfg(unix)]
+    let identity = {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o640))?;
+        || -> Result<_> {
+            let metadata = fs::metadata(&target)?;
+            Ok((metadata.ino(), metadata.mode(), metadata.mtime_nsec()))
+        }
+    };
+    #[cfg(not(unix))]
+    let identity = || -> Result<_> { Ok(fs::metadata(&target)?.modified()?) };
+    let before = identity()?;
+
+    for (case, key, data) in [
+        ("wrong key", &wrong, &data[..]),
+        ("changed header", &small.sym, &changed_header),
+        ("changed end", &small.sym, &changed_end),
+        ("cut end", &small.sym, &data[..last]),
+        (
+            "only the header",
+            &small.sym,
+            &data[..util::header_end(data)?],
+        ),
+    ] {
+        fs::write(&archive, data)?;
+        // -D must not delete the archive either.
+        for discard in [&[][..], &["-D"]] {
+            let output = util::main_cmd(["-d", "-f", "--symmetric-key", &s(key)])
+                .args(discard)
+                .arg(&archive)
+                .output()?;
+            assert_clean_failure(&output);
+            assert_eq!(names(&work)?, ["x", "x.ryp"], "{case}");
+            assert_eq!(fs::read(&target)?, b"old content", "{case}");
+            assert_eq!(identity()?, before, "{case}");
+            assert!(fs::read(&archive)? == data, "{case}");
+        }
+    }
+
+    fs::write(&archive, data)?;
+    let output = util::main_cmd(["-d", "-f", "--symmetric-key", &s(&small.sym)])
+        .arg(&archive)
+        .output()?;
+    assert_success(&output);
+    assert!(fs::read(&target)? == small.plaintext);
     Ok(())
 }

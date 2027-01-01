@@ -1,0 +1,6 @@
+# Prefix, ENTER "d", FILE "a" and the byte FF 0, LEAVE, END.
+52 59 50 44 01
+01 0100 64
+02 0200 61ff 0000000000000000
+03
+00

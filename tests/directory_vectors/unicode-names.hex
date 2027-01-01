@@ -1,0 +1,15 @@
+# Prefix.
+52 59 50 44 01
+# FILE "cafe" and U+0301 (combining acute accent) 0
+02 0600 63616665cc81 0000000000000000
+# FILE "caf" and U+00E9 (one character) 0. Both spellings are kept.
+02 0500 636166c3a9 0000000000000000
+# ENTER U+65E5 U+672C U+8A9E
+01 0900 e697a5 e69cac e8aa9e
+# FILE U+FF5E ".txt" 0
+02 0700 efbd9e 2e747874 0000000000000000
+# FILE U+1F600 0. In UTF-8 it comes after U+FF5E, in UTF-16 before it.
+02 0400 f09f9880 0000000000000000
+# LEAVE, END
+03
+00

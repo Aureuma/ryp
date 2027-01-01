@@ -3,6 +3,8 @@ name: ci
 on:
   push:
     branches: [main]
+    # Commits of the benchmark workflow change only this file. They must never start a workflow.
+    paths-ignore: [benchmarks/HISTORY.md]
   pull_request:
   workflow_call:
   workflow_dispatch:
@@ -38,6 +40,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+        target: ['']
+        include:
+          # The C library of the Linux releases.
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -45,18 +51,33 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install
+      - if: matrix.target
+        run: |
+          rustup target add "$TARGET"
+          sudo apt-get update && sudo apt-get install -y musl-tools
+          echo "CARGO_BUILD_TARGET=$TARGET" >> "$GITHUB_ENV"
+        env:
+          TARGET: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.target }}
       - run: cargo build --locked --all-targets
       - run: cargo test --locked --no-fail-fast
+      # Fills a small disk image.
+      - if: runner.os == 'macOS'
+        run: cargo test --locked --test directory_safety_tests -- --ignored
       - run: cargo run --locked -- --version
 
-  # Exchanges files in both directions with the last binary the original author released.
+  # Exchanges files in both directions with the last binary the original author released and with the
+  # last ryp before directory support. Both must return the exact records of a directory.
   compatibility:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       ORIGINAL: rypt-v0.8.0-linux-x86_64
       ORIGINAL_SHA256: f40d4f214f9a1f566b08d256fbfbd3c05fdaa7f1495a35a440a17fdc3dcd5255
+      PREVIOUS: ryp_0.10.0_linux_amd64
+      PREVIOUS_SHA256: 9e0875e01a5833ded0bad2af824777d0d809451619806ba24e2dd84603773246
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -69,4 +90,10 @@ jobs:
           echo "$ORIGINAL_SHA256  $ORIGINAL.tar.gz" | sha256sum -c
           tar xzf "$ORIGINAL.tar.gz"
           echo "RYPT_ORIGINAL=$RUNNER_TEMP/$ORIGINAL/rypt" >> "$GITHUB_ENV"
+          curl -fsSLO --retry 5 "https://github.com/Aureuma/ryp/releases/download/v0.10.0/$PREVIOUS.tar.gz"
+          echo "$PREVIOUS_SHA256  $PREVIOUS.tar.gz" | sha256sum -c
+          tar xzf "$PREVIOUS.tar.gz"
+          echo "RYP_PREVIOUS=$RUNNER_TEMP/$PREVIOUS/ryp" >> "$GITHUB_ENV"
       - run: cargo test --locked --release --test differential_tests -- --ignored
+      - run: cargo test --locked --release --lib legacy_readers -- --ignored
+      - run: cargo bench --locked --bench directory -- --smoke

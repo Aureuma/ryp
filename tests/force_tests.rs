@@ -120,6 +120,43 @@ fn overwrite_existing_files_not_allowed() -> Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
+#[test]
+fn links_are_not_followed_to_folders_or_outputs() -> Result<()> {
+    let dir = tempfile::TempDir::new()?;
+    let root = dir.path();
+    let secret_key_file_path = util::symmetric_key_file(root, "secret", 73)?;
+    fs::create_dir(root.join("Photos"))?;
+    util::symlink("Photos", root.join("link"))?;
+    util::create_file(root, "data", b"data")?;
+    util::symlink("nowhere", root.join("data.ryp"))?;
+
+    for (input, message) in [
+        ("link", "link to a folder"),
+        ("link/", "link to a folder"),
+        ("link/.", "link to a folder"),
+        ("data", "Error creating 'data.ryp'"),
+    ] {
+        for force in [&[][..], &["--force"]] {
+            let output = util::main_cmd([
+                "--symmetric-key",
+                &secret_key_file_path.to_string_lossy(),
+                input,
+            ])
+            .args(force)
+            .current_dir(root)
+            .output()?;
+            assert_clean_failure(&output);
+            let stderr = util::stderr_text(&output);
+            assert!(stderr.contains(message), "{input}: {stderr}");
+        }
+    }
+    assert!(!root.join("nowhere").exists());
+    assert!(!root.join("link.ryp").exists());
+    assert!(!root.join("Photos.ryp").exists());
+    Ok(())
+}
+
 #[test]
 fn extension_checks_encryption() -> Result<()> {
     let dir = tempfile::TempDir::new()?;

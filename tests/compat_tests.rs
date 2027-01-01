@@ -2,7 +2,7 @@ use anyhow::Result;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
-use util::{CommandExt, assert_clean_failure, assert_success};
+use util::{CommandExt, Sandbox, assert_clean_failure, assert_success};
 
 mod util;
 
@@ -250,5 +250,72 @@ fn legacy_rypt_suffix_file_mode_decrypts_without_suffix_flag() -> Result<()> {
     assert_success(&output);
     assert!(!input.exists());
     assert_eq!(fs::read(creds.root.join("x.txt"))?, pt);
+    Ok(())
+}
+
+/// Runs like at a terminal, where a directory would get another name if the first one is taken.
+fn stderr_at_terminal(sandbox: &Sandbox, args: &[&str]) -> Result<String> {
+    let output = sandbox.run_at_terminal(args, "n\n")?;
+    assert_success(&output);
+    Ok(util::stderr_text(&output))
+}
+
+#[test]
+fn a_file_with_directory_records_stays_a_file() -> Result<()> {
+    let sandbox = Sandbox::new(801)?;
+    for vector in ["empty-root", "one-empty-file", "project-files"] {
+        let records = util::directory_vector(vector)?;
+        for name in ["Photos", "Photos.d", "records.txt"] {
+            let encrypted = format!("{name}.ryp");
+            let input = util::create_file(&sandbox.work, name, &records)?;
+            assert_success(&sandbox.run(&["-D", name])?);
+            assert!(!input.exists());
+
+            let stderr = stderr_at_terminal(&sandbox, &["--verify", &encrypted])?;
+            assert!(!stderr.contains("subfolder"), "{stderr}");
+            let stderr = stderr_at_terminal(&sandbox, &["-d", &encrypted])?;
+            assert!(!stderr.contains("Restored"), "{stderr}");
+            assert_eq!(fs::read(&input)?, records);
+
+            // Only a directory is refused as a stream and with -D.
+            let output = sandbox.run(&["-d", "-s", &encrypted])?;
+            assert_success(&output);
+            assert_eq!(output.stdout, records);
+            fs::remove_file(&input)?;
+            assert_success(&sandbox.run(&["-d", "-D", &encrypted])?);
+            assert_eq!(sandbox.names()?, [name]);
+            assert_eq!(fs::read(&input)?, records);
+            fs::remove_file(&input)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_directory_stays_a_directory_under_the_name_of_a_file() -> Result<()> {
+    let sandbox = Sandbox::new(802)?;
+    util::build_tree(&sandbox.path("Photos"), &[("a.txt", Some("abc"))])?;
+    let tree = sandbox.tree("Photos")?;
+    assert_success(&sandbox.run(&["-o", "notes.txt.ryp", "Photos"])?);
+    assert_success(&sandbox.run(&["-d", "notes.txt.ryp"])?);
+    util::assert_same_tree(&sandbox.tree("notes.txt")?, &tree);
+    Ok(())
+}
+
+#[test]
+fn an_old_file_stays_a_file_under_the_name_of_a_directory() -> Result<()> {
+    let creds = Creds::new()?;
+    let sandbox = Sandbox::new(803)?;
+    for encrypted in ["Photos.ryp", "Photos.rypt"] {
+        let content = util::fixture_bytes("symmetric-key.rypt.hex")?;
+        util::create_file(&sandbox.work, encrypted, content)?;
+        let args = creds.join(&[
+            vec!["-d".into(), encrypted.into()],
+            creds.sym_arg(&creds.sym),
+        ]);
+        assert_success(&sandbox.command(&args).output()?);
+        assert_eq!(fs::read(sandbox.path("Photos"))?, util::fixture_plaintext());
+        fs::remove_file(sandbox.path("Photos"))?;
+    }
     Ok(())
 }

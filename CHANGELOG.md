@@ -1,5 +1,51 @@
 # Changelog
 
+## [v0.11.0] - Unreleased
+
+ryp encrypts folders without another archiver. Restoring a folder needs ryp 0.11.0 or later. Files and
+streams still decrypt in both directions with rypt 0.8.0 and older versions of ryp.
+
+### Added
+
+- Added folders as input. `ryp Photos` makes `Photos.ryp`, and `ryp -d Photos.ryp` restores `Photos`.
+  Hidden files and empty folders are included. The original folder and its encrypted file are always kept.
+- Added `--verify`, which checks encrypted files and folders completely and writes nothing.
+- Added `-o` (`--output`), which sets the path of the result for one input.
+- Added a [recovery guide](https://github.com/Aureuma/ryp/blob/main/docs/directory-recovery.md) for people
+  who have only an older version. rypt 0.8.0 and older versions of ryp decrypt an encrypted folder to a
+  file of records, not to a folder.
+
+### Changed
+
+- An output file now appears under its name only when it is complete, except on disks such as exFAT that
+  have no safe rename. With `-f`, a failed run leaves the existing file as it was.
+- With `-f`, the existing file is replaced and not overwritten in place. Its access rights and extended
+  attributes stay. Its other hard links keep the old content. Its folder must be writable, its own rights
+  must allow to read and delete it, and the disk needs space for both.
+- With `-f`, an existing output that is a device, a named pipe or a link to nothing is refused.
+- Every output is written to the disk before it appears. This takes some milliseconds for each file on many
+  disks, so a batch of many small files takes longer.
+- Ctrl-C removes unfinished output before the program ends.
+- `--discard-inputs` with several files does nothing if one of them is missing, if an output exists, or if one
+  cannot be decrypted. For decryption this check derives every key a second time.
+- `--discard-inputs` with `-f` keeps a named pipe.
+- If several inputs have the same output name, all of them are refused. Before, the first one was encrypted.
+- A file name that ends with a dot keeps the dot: `notes.` becomes `notes..ryp`. A suffix set with `-S` can
+  contain a dot.
+
+### Fixed
+
+- `--discard-inputs` and the question at the end no longer delete a file that another program replaced or
+  changed after ryp started to read it. All earlier versions delete it. They also keep it if another program
+  replaced the new output. A program that writes through a memory map can still change a file unnoticed.
+
+### Limits
+
+- Only names and contents of a folder are kept. Dates, permissions, owners, tags, extended attributes and
+  resource forks are not.
+- A folder with a symbolic link, a junction, a device or a name that is not portable is refused.
+- Folders cannot be used with `-s` or `-D`.
+
 ## [v0.10.1] - 2026-12-30
 
 The program, its options and the file format are the same as in v0.10.0.
